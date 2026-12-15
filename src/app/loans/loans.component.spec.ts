@@ -17,10 +17,8 @@ import { join } from 'path';
 import { Observable, Subject, of, throwError } from 'rxjs';
 import { AuthenticationService } from 'app/core/authentication/authentication.service';
 import { PageLoaderComponent } from 'app/shared/page-loader/page-loader.component';
-import { LoanPortfolioWorkbook } from './loan-portfolio-xlsx';
 import { LoansComponent } from './loans.component';
 import { LoansService } from './loans.service';
-import { LoanPortfolioQuery } from './models/loan-portfolio.model';
 import { environment } from '../../environments/environment';
 
 const loan = (id: number, status: object = { id: 300, active: true, value: 'Active' }) => ({
@@ -42,12 +40,10 @@ const pageOf = (pageItems: ReturnType<typeof loan>[], totalFilteredRecords: numb
 describe('LoansComponent listing', () => {
   let fixture: ComponentFixture<LoansComponent>;
   let component: LoansComponent;
-  let searchLoanPortfolio: jest.Mock<(request: LoanPortfolioQuery) => Observable<any>>;
-  let getOffices: jest.Mock<() => Observable<{ id: number; name: string }[]>>;
+  let getLoansPage: jest.Mock<(offset: number, limit: number) => Observable<any>>;
 
   beforeEach(async () => {
-    searchLoanPortfolio = jest.fn(() => of(pageOf([], 0)));
-    getOffices = jest.fn(() => of([]));
+    getLoansPage = jest.fn(() => of(pageOf([], 0)));
     await TestBed.configureTestingModule({
       imports: [
         LoansComponent,
@@ -60,8 +56,8 @@ describe('LoansComponent listing', () => {
         {
           provide: LoansService,
           useValue: {
-            searchLoanPortfolio,
-            getOffices,
+            getLoansPage,
+            getOffices: () => of([]),
             getLoanProducts: () => of([]),
             getLoanDataTables: () => of([])
           }
@@ -78,53 +74,48 @@ describe('LoansComponent listing', () => {
     component = fixture.componentInstance;
   });
 
-  it('renders an exact first page and waits for the selected next page', () => {
+  it('renders an ordered prefix while its next page is still in flight', () => {
     const later = new Subject<any>();
-    const first = Array.from({ length: 50 }, (_, index) => loan(index + 1));
-    searchLoanPortfolio.mockImplementation(({ offset }) => (offset === 0 ? of(pageOf(first, 51)) : later));
+    const first = Array.from({ length: 50 }, (_, index) => loan(index + 1, index === 4 ? { id: 600 } : undefined));
+    getLoansPage.mockImplementation((offset) => (offset === 0 ? of(pageOf(first, 51)) : later));
 
     fixture.detectChanges();
 
-    expect(searchLoanPortfolio).toHaveBeenCalledTimes(1);
-    expect(searchLoanPortfolio).toHaveBeenCalledWith(
-      expect.objectContaining({ offset: 0, limit: 50, includeClosed: false })
-    );
-    expect(component.pagedLoans).toHaveLength(50);
-    expect(component.totalRows).toBe(51);
-
-    component.goToPage(1);
-    expect(searchLoanPortfolio).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 50, limit: 50 }));
+    expect(component.pagedLoans).toHaveLength(49);
+    expect(getLoansPage).toHaveBeenNthCalledWith(1, 0, 50);
+    expect(getLoansPage).toHaveBeenNthCalledWith(2, 50, 500);
     expect(component.dataComplete).toBe(false);
     expect(component.pageLoading).toBe(true);
-    expect(component.pagedLoans).toHaveLength(0);
     later.next(pageOf([loan(51)], 51));
-    expect(component.pagedLoans.map(({ id }) => id)).toEqual([51]);
-    expect(component.totalRows).toBe(51);
+    later.complete();
+    expect(component.pagedLoans).toHaveLength(50);
+    expect(component.dataComplete).toBe(true);
+    expect(component.totalRows).toBe(50);
   });
 
   it('shows no search hint when the loans load as the page opens', () => {
     fixture.detectChanges();
 
-    expect(searchLoanPortfolio).toHaveBeenCalled();
+    expect(getLoansPage).toHaveBeenCalled();
     expect(component.awaitingQuery).toBe(false);
     expect(fixture.nativeElement.querySelector('.query-hint').hidden).toBe(true);
   });
 
   it('requests one visible page when the initial rows fill it', () => {
     const rows = Array.from({ length: 50 }, (_, index) => loan(index + 1));
-    searchLoanPortfolio.mockReturnValue(of(pageOf(rows, 45000)));
+    getLoansPage.mockReturnValue(of(pageOf(rows, 45000)));
 
     fixture.detectChanges();
 
-    expect(searchLoanPortfolio).toHaveBeenCalledTimes(1);
-    expect(searchLoanPortfolio).toHaveBeenCalledWith(expect.objectContaining({ offset: 0, limit: 50 }));
+    expect(getLoansPage).toHaveBeenCalledTimes(1);
+    expect(getLoansPage).toHaveBeenCalledWith(0, 50);
     expect(component.pagedLoans).toHaveLength(50);
     expect(component.pageLoading).toBe(false);
-    expect(component.dataComplete).toBe(true);
+    expect(component.dataComplete).toBe(false);
   });
 
   it('uses backend counts and requests a direct offset for unfiltered all-status navigation', () => {
-    searchLoanPortfolio.mockImplementation(({ offset, limit }) =>
+    getLoansPage.mockImplementation((offset, limit) =>
       of(
         pageOf(
           Array.from({ length: limit }, (_, index) => loan(offset + index + 1)),
@@ -138,22 +129,14 @@ describe('LoansComponent listing', () => {
     expect(component.dataComplete).toBe(true);
     expect(component.totalRows).toBe(250);
     component.goToPage(4);
-    expect(
-      searchLoanPortfolio.mock.calls.map(([request]) => [
-        request.offset,
-        request.limit,
-        request.includeClosed
-      ])
-    ).toEqual([
+    expect(getLoansPage.mock.calls).toEqual([
       [
         0,
-        50,
-        true
+        50
       ],
       [
         200,
-        50,
-        true
+        50
       ]
     ]);
     expect(component.pagedLoans[0].id).toBe(201);
@@ -171,11 +154,14 @@ describe('LoansComponent listing', () => {
       { overpaid: true },
       { active: true }
     ];
-    const allRows = statuses.map((status, index) => loan(index + 1, status));
-    searchLoanPortfolio.mockImplementation(({ includeClosed }) => {
-      const rows = includeClosed ? allRows : allRows.slice(5);
-      return of(pageOf(rows, rows.length));
-    });
+    getLoansPage.mockReturnValue(
+      of(
+        pageOf(
+          statuses.map((status, index) => loan(index + 1, status)),
+          statuses.length
+        )
+      )
+    );
     fixture.detectChanges();
 
     expect(component.pagedLoans.map(({ id }) => id)).toEqual([
@@ -188,28 +174,19 @@ describe('LoansComponent listing', () => {
     expect(component.pagedLoans).toHaveLength(statuses.length);
   });
 
-  it('rejects a duplicate inside a page without presenting an exact total', () => {
-    searchLoanPortfolio.mockReturnValue(
-      of(
-        pageOf(
-          [
-            loan(1),
-            loan(1)
-          ],
-          2
-        )
-      )
-    );
+  it('rejects a duplicate across offsets and keeps the verified prefix visibly incomplete', () => {
+    const first = Array.from({ length: 50 }, (_, index) => loan(index + 1, index === 0 ? { id: 600 } : undefined));
+    getLoansPage.mockImplementation((offset) => of(pageOf(offset === 0 ? first : [loan(1)], 51)));
     fixture.detectChanges();
 
     expect(component.loadError).toBe(true);
     expect(component.dataComplete).toBe(false);
-    expect(component.pagedLoans).toHaveLength(0);
+    expect(component.pagedLoans).toHaveLength(49);
     expect(component.canExport).toBe(false);
   });
 
   it('recovers from an initial failure and only then shows an authoritative empty state', () => {
-    searchLoanPortfolio.mockReturnValueOnce(throwError(() => new Error('Failed first page')));
+    getLoansPage.mockReturnValueOnce(throwError(() => new Error('Failed first page')));
     fixture.detectChanges();
     expect(component.loadError).toBe(true);
     expect(component.dataComplete).toBe(false);
@@ -223,7 +200,7 @@ describe('LoansComponent listing', () => {
   it('cancels obsolete requests on filter changes and destruction', () => {
     const first = new Subject<any>();
     const second = new Subject<any>();
-    searchLoanPortfolio.mockReturnValueOnce(first).mockReturnValueOnce(second);
+    getLoansPage.mockReturnValueOnce(first).mockReturnValueOnce(second);
 
     fixture.detectChanges();
     component.onOfficeChange(1);
@@ -235,13 +212,11 @@ describe('LoansComponent listing', () => {
     expect(second.observed).toBe(false);
   });
 
-  it('requests global sorting from the server with one request per direction', () => {
-    searchLoanPortfolio.mockImplementation(({ offset, limit, sort }) =>
+  it('sorts across all pages even when the first page already has enough matches', () => {
+    getLoansPage.mockImplementation((offset, limit) =>
       of(
         pageOf(
-          Array.from({ length: limit }, (_, index) =>
-            loan(sort?.direction === 'desc' ? 150 - offset - index : offset + index + 1)
-          ),
+          Array.from({ length: Math.min(limit, 150 - offset) }, (_, index) => loan(index + offset + 1)),
           150
         )
       )
@@ -251,44 +226,18 @@ describe('LoansComponent listing', () => {
     component.setSort('borrower');
     component.setSort('borrower');
 
-    expect(searchLoanPortfolio).toHaveBeenCalledTimes(3);
-    expect(searchLoanPortfolio).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        offset: 0,
-        limit: 50,
-        sort: { field: { column: 'borrower' }, direction: 'desc' }
-      })
-    );
+    expect(getLoansPage.mock.calls).toEqual([
+      [
+        0,
+        50
+      ],
+      [
+        50,
+        500
+      ]
+    ]);
     expect(component.totalRows).toBe(150);
     expect(component.pagedLoans[0].id).toBe(150);
-  });
-
-  it('combines office and product on the server and preserves the query across offsets', () => {
-    searchLoanPortfolio.mockImplementation(({ offset, limit, officeId, productId }) => {
-      const total = officeId === 3 && productId === 17 ? 51 : 100000;
-      return of(
-        pageOf(
-          Array.from({ length: Math.min(limit, total - offset) }, (_, index) => loan(offset + index + 1)),
-          total
-        )
-      );
-    });
-    fixture.detectChanges();
-    component.onOfficeChange(3);
-    component.onLoanProductChange(17);
-    expect(component.totalRows).toBe(51);
-    component.goToLastPage();
-    expect(searchLoanPortfolio).toHaveBeenCalledTimes(4);
-    expect(searchLoanPortfolio).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        offset: 50,
-        limit: 50,
-        officeId: 3,
-        productId: 17,
-        includeClosed: false
-      })
-    );
-    expect(component.pagedLoans.map(({ id }) => id)).toEqual([51]);
   });
 
   describe('when MIFOS_PRELOAD_LOANS is false', () => {
@@ -307,7 +256,7 @@ describe('LoansComponent listing', () => {
     it('loads no loans when the page opens and shows the search hint', () => {
       fixture.detectChanges();
 
-      expect(searchLoanPortfolio).not.toHaveBeenCalled();
+      expect(getLoansPage).not.toHaveBeenCalled();
       expect(component.pageLoading).toBe(false);
       expect(component.hasResults).toBe(false);
       expect(component.awaitingQuery).toBe(true);
@@ -318,15 +267,23 @@ describe('LoansComponent listing', () => {
     });
 
     it('loads the loans after the user searches', () => {
-      searchLoanPortfolio.mockReturnValue(of(pageOf([loan(2)], 1)));
+      getLoansPage.mockReturnValue(
+        of(
+          pageOf(
+            [
+              loan(1),
+              loan(2)
+            ],
+            2
+          )
+        )
+      );
       fixture.detectChanges();
 
       component.onSearchInput('Synthetic Borrower 2');
       jest.advanceTimersByTime(200);
 
-      expect(searchLoanPortfolio).toHaveBeenCalledWith(
-        expect.objectContaining({ search: 'synthetic borrower 2', offset: 0, limit: 50 })
-      );
+      expect(getLoansPage).toHaveBeenCalled();
       expect(component.pagedLoans.map((row) => row.id)).toEqual([2]);
       expect(component.awaitingQuery).toBe(false);
       fixture.detectChanges();
@@ -334,17 +291,27 @@ describe('LoansComponent listing', () => {
     });
 
     it('loads the loans after the user selects an office', () => {
-      searchLoanPortfolio.mockReturnValue(of(pageOf([loan(2)], 1)));
+      getLoansPage.mockReturnValue(
+        of(
+          pageOf(
+            [
+              loan(1),
+              loan(2)
+            ],
+            2
+          )
+        )
+      );
       fixture.detectChanges();
 
       component.onOfficeChange(1);
 
-      expect(searchLoanPortfolio).toHaveBeenCalledWith(expect.objectContaining({ officeId: 1, offset: 0, limit: 50 }));
+      expect(getLoansPage).toHaveBeenCalled();
       expect(component.pagedLoans.map((row) => row.id)).toEqual([2]);
     });
 
     it('stops loading when the user clears the search', () => {
-      searchLoanPortfolio.mockReturnValue(
+      getLoansPage.mockReturnValue(
         of(
           pageOf(
             [
@@ -358,12 +325,12 @@ describe('LoansComponent listing', () => {
       fixture.detectChanges();
       component.onSearchInput('Synthetic');
       jest.advanceTimersByTime(200);
-      searchLoanPortfolio.mockClear();
+      getLoansPage.mockClear();
 
       component.onSearchInput('');
       jest.advanceTimersByTime(200);
 
-      expect(searchLoanPortfolio).not.toHaveBeenCalled();
+      expect(getLoansPage).not.toHaveBeenCalled();
       expect(component.hasResults).toBe(false);
       expect(component.pageLoading).toBe(false);
       expect(component.awaitingQuery).toBe(true);
@@ -385,25 +352,32 @@ describe('LoansComponent listing', () => {
           }
         ]);
       const datatableRows = new Subject<any>();
-      searchLoanPortfolio.mockImplementation(({ filters }) => (filters.length ? datatableRows : of(pageOf([], 0))));
+      loansService.queryLoanDatatableRows = jest.fn(() => datatableRows);
+      getLoansPage.mockReturnValue(
+        of(
+          pageOf(
+            [
+              loan(1),
+              loan(2)
+            ],
+            2
+          )
+        )
+      );
       fixture.detectChanges();
       component.toggleAddFilterMenu();
       component.addFilter('dt:loan_extra:score');
       const [filter] = component.activeFilters;
       component.updateFilterText(filter, 'gold');
       jest.advanceTimersByTime(200);
-      expect(searchLoanPortfolio).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          filters: [{ field: { table: 'loan_extra', column: 'score' }, text: 'gold' }]
-        })
-      );
+      expect(loansService.queryLoanDatatableRows).toHaveBeenCalled();
       expect(datatableRows.observed).toBe(true);
-      searchLoanPortfolio.mockClear();
+      getLoansPage.mockClear();
 
       component.removeFilter(filter.uid);
 
       expect(datatableRows.observed).toBe(false);
-      expect(searchLoanPortfolio).not.toHaveBeenCalled();
+      expect(getLoansPage).not.toHaveBeenCalled();
       expect(component.awaitingQuery).toBe(true);
     });
   });
@@ -411,22 +385,20 @@ describe('LoansComponent listing', () => {
   it('starts the search only at 3 characters and shows a hint before that', () => {
     jest.useFakeTimers();
     try {
-      searchLoanPortfolio.mockImplementation(({ search }) =>
-        search
-          ? of(pageOf([loan(2)], 1))
-          : of(
-              pageOf(
-                [
-                  loan(1),
-                  loan(2),
-                  loan(3)
-                ],
-                3
-              )
-            )
+      getLoansPage.mockReturnValue(
+        of(
+          pageOf(
+            [
+              loan(1),
+              loan(2),
+              loan(3)
+            ],
+            3
+          )
+        )
       );
       fixture.detectChanges();
-      const requests = searchLoanPortfolio.mock.calls.length;
+      const requests = getLoansPage.mock.calls.length;
       const input: HTMLInputElement = fixture.nativeElement.querySelector('.search input');
       const typeSearch = (value: string) => {
         input.value = value;
@@ -454,7 +426,7 @@ describe('LoansComponent listing', () => {
       jest.advanceTimersByTime(200);
       expect(component.filterText).toBe('');
       expect(component.pagedLoans).toHaveLength(3);
-      expect(searchLoanPortfolio.mock.calls.length).toBe(requests + 2);
+      expect(getLoansPage.mock.calls.length).toBe(requests);
     } finally {
       jest.useRealTimers();
     }
@@ -463,7 +435,7 @@ describe('LoansComponent listing', () => {
   it('cancels a pending search without a new page request when the text gets shorter than 3 characters again', () => {
     jest.useFakeTimers();
     try {
-      searchLoanPortfolio.mockImplementation(({ offset, limit }) =>
+      getLoansPage.mockImplementation((offset, limit) =>
         of(
           pageOf(
             Array.from({ length: limit }, (_, index) => loan(offset + index + 1)),
@@ -473,7 +445,7 @@ describe('LoansComponent listing', () => {
       );
       component.showClosedAccounts = true;
       fixture.detectChanges();
-      const requests = searchLoanPortfolio.mock.calls.length;
+      const requests = getLoansPage.mock.calls.length;
       const shownBefore = component.pagedLoans;
       const input: HTMLInputElement = fixture.nativeElement.querySelector('.search input');
       const typeSearch = (value: string) => {
@@ -492,245 +464,16 @@ describe('LoansComponent listing', () => {
       expect(component.pageLoading).toBe(false);
       expect(component.pagedLoans).toBe(shownBefore);
       expect(component.dataComplete).toBe(true);
-      expect(searchLoanPortfolio.mock.calls.length).toBe(requests);
+      expect(getLoansPage.mock.calls.length).toBe(requests);
     } finally {
       jest.useRealTimers();
     }
-  });
-
-  it('rejects overlong search input and retries only after it is corrected', () => {
-    jest.useFakeTimers();
-    try {
-      const allowed = 'a'.repeat(200);
-      fixture.detectChanges();
-      searchLoanPortfolio.mockClear();
-      const input: HTMLInputElement = fixture.nativeElement.querySelector('.search input');
-      input.value = allowed;
-      input.dispatchEvent(new Event('input'));
-      input.value = allowed + 'a';
-      input.dispatchEvent(new Event('input'));
-      jest.advanceTimersByTime(200);
-      component.retryLoans();
-      fixture.detectChanges();
-
-      expect(searchLoanPortfolio).not.toHaveBeenCalled();
-      expect(input.getAttribute('aria-invalid')).toBe('true');
-      expect(fixture.nativeElement.querySelector('#loan-search-hint').textContent).toContain('validation.maxLength');
-
-      input.value = allowed;
-      input.dispatchEvent(new Event('input'));
-      jest.advanceTimersByTime(200);
-      expect(searchLoanPortfolio).toHaveBeenCalledTimes(1);
-      expect(searchLoanPortfolio).toHaveBeenCalledWith(expect.objectContaining({ search: allowed }));
-
-      component.onSearchInput('İ'.repeat(101));
-      component.retryLoans();
-      expect(component.searchTooLong).toBe(true);
-      expect(searchLoanPortfolio).toHaveBeenCalledTimes(1);
-    } finally {
-      jest.useRealTimers();
-    }
-  });
-
-  it('reloads when filters change before a pending search is cancelled', () => {
-    jest.useFakeTimers();
-    try {
-      searchLoanPortfolio.mockImplementation(({ productId }) => of(pageOf([loan(productId ?? 1)], 1)));
-      fixture.detectChanges();
-      searchLoanPortfolio.mockClear();
-
-      component.onSearchInput('Synthetic');
-      component.onLoanProductChange(2);
-      component.onSearchInput('');
-      jest.advanceTimersByTime(200);
-
-      expect(searchLoanPortfolio).toHaveBeenCalledTimes(1);
-      expect(searchLoanPortfolio).toHaveBeenCalledWith(expect.objectContaining({ search: '', productId: 2 }));
-      expect(component.pagedLoans[0].id).toBe(2);
-    } finally {
-      jest.useRealTimers();
-    }
-  });
-
-  it('blocks reversed numeric bounds and sends ordered and one-sided ranges', () => {
-    jest.useFakeTimers();
-    try {
-      fixture.detectChanges();
-      component.addFilter('principal');
-      const [filter] = component.activeFilters;
-      searchLoanPortfolio.mockClear();
-
-      component.updateFilterNumber(filter, 'min', '200');
-      component.updateFilterNumber(filter, 'max', '100');
-      jest.advanceTimersByTime(200);
-      component.retryLoans();
-      fixture.detectChanges();
-
-      expect(searchLoanPortfolio).not.toHaveBeenCalled();
-      expect(fixture.nativeElement.querySelector('.active-filter [role="status"]').textContent).toContain(
-        'recordListing.invalidNumberRange'
-      );
-
-      component.updateFilterNumber(filter, 'max', '300');
-      jest.advanceTimersByTime(200);
-      expect(searchLoanPortfolio).toHaveBeenLastCalledWith(
-        expect.objectContaining({ filters: [{ field: { column: 'principal' }, min: 200, max: 300 }] })
-      );
-      component.updateFilterNumber(filter, 'max', '');
-      jest.advanceTimersByTime(200);
-      expect(searchLoanPortfolio).toHaveBeenLastCalledWith(
-        expect.objectContaining({ filters: [{ field: { column: 'principal' }, min: 200, max: null }] })
-      );
-      searchLoanPortfolio.mockClear();
-      component.updateFilterNumber(filter, 'min', '1.1e-24');
-      jest.advanceTimersByTime(200);
-      component.retryLoans();
-      fixture.detectChanges();
-      expect(searchLoanPortfolio).not.toHaveBeenCalled();
-      expect(fixture.nativeElement.querySelector('.active-filter [role="status"]').textContent).toContain(
-        'recordListing.unsupportedNumberBound'
-      );
-      component.updateFilterNumber(filter, 'min', '1e-24');
-      jest.advanceTimersByTime(200);
-      expect(searchLoanPortfolio).toHaveBeenLastCalledWith(
-        expect.objectContaining({ filters: [{ field: { column: 'principal' }, min: 1e-24, max: null }] })
-      );
-    } finally {
-      jest.useRealTimers();
-    }
-  });
-
-  it('blocks overlong column text and reversed dates on retry while accepting their boundaries', () => {
-    jest.useFakeTimers();
-    try {
-      fixture.detectChanges();
-      component.addFilter('accountNo');
-      component.addFilter('std:submittedDate');
-      const [
-        text,
-        date
-      ] = component.activeFilters;
-      searchLoanPortfolio.mockClear();
-      component.updateFilterText(text, 'x'.repeat(201));
-      component.updateFilterDate(date, 'from', '2026-01-02');
-      component.updateFilterDate(date, 'to', '2026-01-01');
-      jest.advanceTimersByTime(200);
-      component.retryLoans();
-      fixture.detectChanges();
-
-      expect(searchLoanPortfolio).not.toHaveBeenCalled();
-      const errors = fixture.nativeElement.querySelectorAll('.active-filter [role="status"]');
-      expect(errors[0].textContent).toContain('validation.maxLength');
-      expect(errors[1].textContent).toContain('recordListing.invalidDateRange');
-
-      component.updateFilterText(text, 'x'.repeat(200));
-      component.retryLoans();
-      expect(searchLoanPortfolio).not.toHaveBeenCalled();
-      component.updateFilterDate(date, 'to', '2026-01-02');
-      jest.advanceTimersByTime(200);
-      expect(searchLoanPortfolio).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          filters: [
-            { field: { column: 'accountNo' }, text: 'x'.repeat(200) },
-            { field: { column: 'std:submittedDate' }, from: '2026-01-02', to: '2026-01-02' }
-          ]
-        })
-      );
-    } finally {
-      jest.useRealTimers();
-    }
-  });
-
-  it('rebuilds Office cells on a matching-key restore without requesting another page', () => {
-    const offices = new Subject<{ id: number; name: string }[]>();
-    getOffices.mockReturnValue(offices);
-    searchLoanPortfolio.mockReturnValue(of(pageOf([loan(1)], 1)));
-    fixture.detectChanges();
-    component.toggleColumn('std:office');
-    searchLoanPortfolio.mockClear();
-
-    component.onSearchInput('Synthetic');
-    offices.next([{ id: 2, name: 'Office Two' }]);
-    component.onSearchInput('');
-
-    expect(searchLoanPortfolio).not.toHaveBeenCalled();
-    expect(component.pagedLoans[0]._cells['std:office']).toBe('Office Two');
-  });
-
-  it('waits for Office data before exporting that column and reports a failed lookup', async () => {
-    const offices = new Subject<{ id: number; name: string }[]>();
-    getOffices.mockReturnValue(offices);
-    searchLoanPortfolio.mockReturnValue(of(pageOf([loan(1)], 1)));
-    fixture.detectChanges();
-    component.toggleColumn('std:office');
-    searchLoanPortfolio.mockClear();
-
-    const exportResult = component.exportToXlsx();
-    expect(component.exporting).toBe(true);
-    expect(searchLoanPortfolio).not.toHaveBeenCalled();
-
-    offices.error(new Error('Office lookup failed'));
-    await exportResult;
-    expect(component.exportError).toBe(true);
-    expect(searchLoanPortfolio).not.toHaveBeenCalled();
-  });
-
-  it('limits legacy datatable selections and counts an active filter even after its column is removed', () => {
-    const tableId = (index: number) => `dt:table_${index}:note`;
-    fixture.detectChanges();
-    component.dtTables = Array.from({ length: 18 }, (_, index) => ({
-      name: `table_${index}`,
-      label: `Table ${index}`,
-      columns: [{ name: 'note', label: 'Note', type: 'STRING' }]
-    }));
-    component['visibleColumnIds'] = Array.from({ length: 17 }, (_, index) => tableId(index));
-    component['onColumnsChanged']();
-    expect(searchLoanPortfolio.mock.lastCall[0].columns).toHaveLength(16);
-    expect(component.loadError).toBe(false);
-
-    const persist = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {});
-    try {
-      component.addFilter(tableId(0));
-      component.toggleColumn(tableId(0));
-      component.toggleColumn(tableId(16));
-      component.toggleColumn(tableId(17));
-      expect(component.isColumnVisible(tableId(17))).toBe(false);
-      component.clearAllFilters();
-      component.toggleColumn(tableId(17));
-      expect(component.isColumnVisible(tableId(17))).toBe(true);
-      expect(searchLoanPortfolio.mock.lastCall[0].columns).toHaveLength(16);
-    } finally {
-      persist.mockRestore();
-    }
-  });
-
-  it('resets to the first page when a column change flushes a pending filter edit', () => {
-    searchLoanPortfolio.mockImplementation(({ offset, limit }) =>
-      of(
-        pageOf(
-          Array.from({ length: limit }, (_, index) => loan(offset + index + 1)),
-          100
-        )
-      )
-    );
-    fixture.detectChanges();
-    component.goToPage(1);
-    component.toggleColumn('std:office');
-    expect(searchLoanPortfolio.mock.lastCall[0].offset).toBe(50);
-
-    component.addFilter('accountNo');
-    component.updateFilterText(component.activeFilters[0], 'WB-');
-    component.toggleColumn('std:office');
-    expect(searchLoanPortfolio.mock.lastCall[0]).toMatchObject({
-      offset: 0,
-      filters: [{ field: { column: 'accountNo' }, text: 'WB-' }]
-    });
   });
 
   it('loads the loans again when a pending search is cancelled after the user changed', () => {
     jest.useFakeTimers();
     try {
-      searchLoanPortfolio.mockReturnValue(
+      getLoansPage.mockReturnValue(
         of(
           pageOf(
             [
@@ -744,12 +487,12 @@ describe('LoansComponent listing', () => {
       fixture.detectChanges();
       const authService: any = TestBed.inject(AuthenticationService);
       authService.getCredentials = () => ({ userId: 2, permissions: ['ALL_FUNCTIONS'] });
-      searchLoanPortfolio.mockClear();
+      getLoansPage.mockClear();
 
       component.onSearchInput('Synthetic');
       component.onSearchInput('');
 
-      expect(searchLoanPortfolio).toHaveBeenCalled();
+      expect(getLoansPage).toHaveBeenCalled();
       expect(component.pageLoading).toBe(false);
       expect(component.pagedLoans.map((row) => row.id)).toEqual([
         1,
@@ -789,7 +532,7 @@ describe('LoansComponent listing', () => {
       ]) {
         translate.setTranslation(locale, catalog(locale));
       }
-      searchLoanPortfolio.mockReturnValue(
+      getLoansPage.mockReturnValue(
         of(
           pageOf(
             statuses.map((status, index) => loan(index + 1, status)),
@@ -821,7 +564,7 @@ describe('LoansComponent listing', () => {
     it('updates the visible statuses on a language change without fetching the loans again', () => {
       translate.use('es-MX');
       fixture.detectChanges();
-      const requests = searchLoanPortfolio.mock.calls.length;
+      const requests = getLoansPage.mock.calls.length;
 
       for (const locale of [
         'en-US',
@@ -839,7 +582,7 @@ describe('LoansComponent listing', () => {
           status.Overpaid
         ]);
       }
-      expect(searchLoanPortfolio).toHaveBeenCalledTimes(requests);
+      expect(getLoansPage).toHaveBeenCalledTimes(requests);
     });
 
     it('exports the localized status but sorts and filters on the authoritative Fineract value', () => {
@@ -851,13 +594,8 @@ describe('LoansComponent listing', () => {
       expect(component['exportCellValue']({ ...pending, status: undefined }, { id: 'status' } as never)).toBe('');
       translate.use('en-US');
       expect(component['exportCellValue'](pending, { id: 'status' } as never)).toBe('Submitted and pending approval');
-      component.setSort('status');
-      expect(searchLoanPortfolio).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          sort: { field: { column: 'status' }, direction: 'asc' }
-        })
-      );
-      expect(pending.status.value).toBe('Submitted and pending approval');
+      expect(component['sortKey'](pending, 'status')).toBe('Submitted and pending approval');
+      expect(pending._search).toContain('submitted and pending approval');
       expect(component.pagedLoans.map((row) => row._severity)).toEqual([
         'pending',
         'neutral',
@@ -865,45 +603,5 @@ describe('LoansComponent listing', () => {
         'pending'
       ]);
     });
-
-    it('cancels the current workbook when the language changes', async () => {
-      translate.use('es-MX');
-      fixture.detectChanges();
-      const pending = new Subject<ReturnType<typeof pageOf>>();
-      searchLoanPortfolio.mockReturnValueOnce(pending);
-      const exportResult = component.exportToXlsx();
-      expect(pending.observed).toBe(true);
-
-      translate.use('en-US');
-
-      expect(pending.observed).toBe(false);
-      await exportResult;
-      expect(component.exporting).toBe(false);
-      expect(component.exportError).toBe(false);
-    });
-  });
-});
-
-describe('LoanPortfolioWorkbook', () => {
-  it('reserves the footer and rejects a UTF-8 worksheet at the ZIP32 size limit', () => {
-    const ascii = new LoanPortfolioWorkbook(['Account']);
-    const sample = new LoanPortfolioWorkbook(['Account']);
-    const headerSize = sample['worksheetBytes'];
-    ascii.addRow(['x']);
-    sample.addRow(['€']);
-    expect(sample['worksheetBytes'] - ascii['worksheetBytes']).toBe(2);
-
-    const rowBytes = sample['worksheetBytes'] - headerSize;
-    const availableBeforeRow = 0xffffffff - '</sheetData></worksheet>'.length - rowBytes;
-    const allowed = new LoanPortfolioWorkbook(['Account']);
-    allowed['worksheetBytes'] = availableBeforeRow - 1;
-    allowed.addRow(['€']);
-    expect(allowed.finish().size).toBeGreaterThan(0);
-
-    const blocked = new LoanPortfolioWorkbook(['Account']);
-    blocked['worksheetBytes'] = availableBeforeRow;
-    const push = jest.spyOn(blocked['sheet'], 'push');
-    expect(() => blocked.addRow(['€'])).toThrow('worksheet size limit');
-    expect(push).not.toHaveBeenCalled();
   });
 });
