@@ -83,7 +83,7 @@ describe('LoansComponent listing', () => {
 
     expect(component.pagedLoans).toHaveLength(49);
     expect(getLoansPage).toHaveBeenNthCalledWith(1, 0, 50);
-    expect(getLoansPage).toHaveBeenNthCalledWith(2, 50, 500);
+    expect(getLoansPage).toHaveBeenNthCalledWith(2, 50, 100);
     expect(component.dataComplete).toBe(false);
     expect(component.pageLoading).toBe(true);
     later.next(pageOf([loan(51)], 51));
@@ -233,7 +233,7 @@ describe('LoansComponent listing', () => {
       ],
       [
         50,
-        500
+        100
       ]
     ]);
     expect(component.totalRows).toBe(150);

@@ -128,7 +128,8 @@ interface ActiveFilter {
   selectValues: Set<string>;
 }
 
-const LOAN_SCAN_PAGE_SIZE = 500;
+/** Fineract caps list APIs at 100 rows per page (SearchParameters.MAX_PAGE_LIMIT). */
+const LOAN_SCAN_PAGE_SIZE = 100;
 const MAX_PARALLEL_REQUESTS = 6;
 
 /** Page size and safety cap for the bulk datatable reads behind custom-table columns. */
