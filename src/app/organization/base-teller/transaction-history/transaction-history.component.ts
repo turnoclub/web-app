@@ -15,9 +15,17 @@ import { MatPaginatorModule, PageEvent } from '@angular/material/paginator';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatSortModule, Sort } from '@angular/material/sort';
 import { MatTableModule } from '@angular/material/table';
-import { finalize, Subscription } from 'rxjs';
+import { ActivatedRoute } from '@angular/router';
+import { finalize, fromEvent, Subscription } from 'rxjs';
 
 import { STANDALONE_SHARED_IMPORTS } from 'app/standalone-shared.module';
+import {
+  ReceiptDocument,
+  buildReceiptDocument,
+  receiptErrorKey,
+  receiptProblemKey
+} from './transaction-history-receipt';
+import { TransactionHistoryReceiptComponent } from './transaction-history-receipt.component';
 import {
   TransactionHistoryContext,
   TransactionHistoryDenominationLine,
@@ -26,7 +34,6 @@ import {
   TransactionHistoryFilters,
   TransactionHistoryItem,
   TransactionHistoryOption,
-  TransactionHistoryReceipt,
   TransactionHistoryReport,
   TransactionHistorySort,
   TransactionHistoryTotals
@@ -50,11 +57,13 @@ const dateRangeValidator: ValidatorFn = (control: AbstractControl): ValidationEr
     MatPaginatorModule,
     MatProgressSpinnerModule,
     MatSortModule,
-    MatTableModule
+    MatTableModule,
+    TransactionHistoryReceiptComponent
   ],
   changeDetection: ChangeDetectionStrategy.OnPush
 })
 export class TransactionHistoryComponent implements OnInit {
+  private readonly route = inject(ActivatedRoute);
   private readonly formBuilder = inject(FormBuilder);
   private readonly service = inject(TransactionHistoryService);
   private readonly cdr = inject(ChangeDetectorRef);
@@ -63,6 +72,8 @@ export class TransactionHistoryComponent implements OnInit {
   private detailSubscription?: Subscription;
   private denominationSubscription?: Subscription;
   private receiptSubscription?: Subscription;
+  private reportSubscription?: Subscription;
+  private printTimer?: ReturnType<typeof setTimeout>;
 
   readonly filtersForm = this.formBuilder.group(
     {
@@ -119,7 +130,8 @@ export class TransactionHistoryComponent implements OnInit {
   totals: TransactionHistoryTotals[] = [];
   detail?: TransactionHistoryDetail;
   denominations?: TransactionHistoryDenominations;
-  receipt?: TransactionHistoryReceipt;
+  /** Printable receipt of the selected record; set only while that receipt is being printed. */
+  receiptDocument?: ReceiptDocument;
   report?: TransactionHistoryReport;
   printMode?: 'receipt' | 'report';
   totalFilteredRecords = 0;
@@ -141,9 +153,51 @@ export class TransactionHistoryComponent implements OnInit {
   reportError = '';
   hasSearched = false;
 
+  constructor() {
+    // Printing or cancelling the browser dialog ends print mode, so a later print never reuses a stale document.
+    fromEvent(window, 'afterprint')
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => this.endPrint());
+    this.destroyRef.onDestroy(() => this.clearPrintTimer());
+  }
+
   ngOnInit(): void {
+    this.applyRouteScope();
     this.loadContext();
     this.search();
+  }
+
+  /**
+   * Seeds the cashier and day from `?cashierId=&date=` so a link from the Base Teller workspace opens this cashier's
+   * history for that business date instead of institution-wide history. Malformed values are ignored; the backend still
+   * validates the cashier against the caller's scope.
+   */
+  private applyRouteScope(): void {
+    const params = this.route.snapshot.queryParamMap;
+    const cashierId = params.get('cashierId');
+    const date = this.parseIsoDate(params.get('date'));
+    // Ids a number cannot hold exactly are ignored rather than rounded to another cashier's id.
+    if (cashierId !== null && /^[1-9]\d*$/.test(cashierId) && Number.isSafeInteger(Number(cashierId))) {
+      this.filtersForm.controls.tellerId.setValue(Number(cashierId));
+    }
+    if (date) {
+      this.filtersForm.controls.fromDate.setValue(date);
+      this.filtersForm.controls.toDate.setValue(date);
+    }
+  }
+
+  private parseIsoDate(value: string | null): Date | null {
+    const match = value === null ? null : /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+    if (!match) {
+      return null;
+    }
+    const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+    // Reject overflowed dates such as 2026-02-31.
+    return date.getFullYear() === Number(match[1]) &&
+      date.getMonth() === Number(match[2]) - 1 &&
+      date.getDate() === Number(match[3])
+      ? date
+      : null;
   }
 
   loadContext(): void {
@@ -242,13 +296,12 @@ export class TransactionHistoryComponent implements OnInit {
   openDetail(item: TransactionHistoryItem): void {
     this.detailSubscription?.unsubscribe();
     this.denominationSubscription?.unsubscribe();
-    this.receiptSubscription?.unsubscribe();
+    this.cancelReceipt();
     this.detailLoading = true;
     this.detailError = '';
     this.detail = undefined;
     this.denominations = undefined;
     this.denominationError = '';
-    this.receipt = undefined;
     this.receiptError = '';
     this.detailSubscription = this.service
       .getDetail(item.historyId)
@@ -296,12 +349,16 @@ export class TransactionHistoryComponent implements OnInit {
       });
   }
 
+  /**
+   * Retrieves the selected record's original receipt and prints it. Only a receipt for the record still selected, and
+   * that passes validation, is ever printed; a pending report print is cancelled so the two never compete.
+   */
   reprintReceipt(): void {
-    if (!this.detail) {
+    const historyId = this.detail?.historyId;
+    if (!historyId || !this.detail?.receiptSupported || this.receiptLoading || this.printMode) {
       return;
     }
-    const historyId = this.detail.historyId;
-    this.receiptSubscription?.unsubscribe();
+    this.cancelReport();
     this.receiptLoading = true;
     this.receiptError = '';
     this.receiptSubscription = this.service
@@ -314,31 +371,35 @@ export class TransactionHistoryComponent implements OnInit {
         })
       )
       .subscribe({
-        next: (receipt) => {
-          if (receipt.historyId !== historyId || this.detail?.historyId !== historyId) {
+        next: (response) => {
+          const detail = this.detail;
+          if (detail?.historyId !== historyId) {
             return;
           }
-          this.receipt = receipt;
-          this.printMode = 'receipt';
-          this.cdr.detectChanges();
-          setTimeout(() => {
-            if (this.receipt?.historyId === historyId && this.detail?.historyId === historyId) {
-              window.print();
-            }
-          });
+          const result = buildReceiptDocument(response, detail, this.context);
+          if ('problem' in result) {
+            this.receiptError = receiptProblemKey(result.problem);
+            return;
+          }
+          this.receiptDocument = result.document;
+          this.print('receipt');
         },
-        error: () => {
+        error: (error: unknown) => {
           if (this.detail?.historyId === historyId) {
-            this.receiptError = 'transactionHistory.errors.receiptUnavailable';
+            this.receiptError = receiptErrorKey(error);
           }
         }
       });
   }
 
   printResults(): void {
+    if (this.reportLoading || this.printMode) {
+      return;
+    }
+    this.cancelReceipt();
     this.reportLoading = true;
     this.reportError = '';
-    this.service
+    this.reportSubscription = this.service
       .getReport(this.activeFilters(false))
       .pipe(
         takeUntilDestroyed(this.destroyRef),
@@ -350,12 +411,57 @@ export class TransactionHistoryComponent implements OnInit {
       .subscribe({
         next: (report) => {
           this.report = report;
-          this.printMode = 'report';
-          this.cdr.detectChanges();
-          setTimeout(() => window.print());
+          this.print('report');
         },
         error: () => (this.reportError = 'transactionHistory.errors.report')
       });
+  }
+
+  /** Renders the print-only template synchronously, then opens the dialog unless the job was replaced meanwhile. */
+  private print(mode: 'receipt' | 'report'): void {
+    this.clearPrintTimer();
+    this.printMode = mode;
+    this.cdr.detectChanges();
+    const historyId = this.receiptDocument?.historyId;
+    this.printTimer = setTimeout(() => {
+      this.printTimer = undefined;
+      const current =
+        mode === 'report'
+          ? this.printMode === 'report' && !!this.report
+          : this.printMode === 'receipt' && !!historyId && this.detail?.historyId === historyId;
+      if (current) {
+        window.print();
+      }
+    });
+  }
+
+  private endPrint(): void {
+    this.clearPrintTimer();
+    this.printMode = undefined;
+    this.receiptDocument = undefined;
+    this.report = undefined;
+    this.cdr.markForCheck();
+  }
+
+  private cancelReceipt(): void {
+    this.receiptSubscription?.unsubscribe();
+    if (this.printMode === 'receipt' || this.receiptDocument) {
+      this.endPrint();
+    }
+  }
+
+  private cancelReport(): void {
+    this.reportSubscription?.unsubscribe();
+    if (this.printMode === 'report' || this.report) {
+      this.endPrint();
+    }
+  }
+
+  private clearPrintTimer(): void {
+    if (this.printTimer !== undefined) {
+      clearTimeout(this.printTimer);
+      this.printTimer = undefined;
+    }
   }
 
   digitsInfo(decimalPlaces: number | null | undefined): string {

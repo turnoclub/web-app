@@ -78,6 +78,7 @@
             <input
               matInput
               [min]="minDate"
+              [max]="maxDate"
               [matDatepicker]="submittedDatePicker"
               required
               formControlName="submittedOnDate"
@@ -196,7 +197,7 @@
             mat-raised-button
             color="primary"
             [disabled]="!rescheduleLoanForm.valid"
-            *mifosxHasPermission="'APPROVE_RESCHEDULELOAN'"
+            *mifosxHasPermission="'CREATE_RESCHEDULELOAN'"
           >
             {{ 'labels.buttons.Submit' | translate }}
           </button>

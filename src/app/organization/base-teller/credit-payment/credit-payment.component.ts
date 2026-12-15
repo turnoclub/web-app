@@ -6,7 +6,20 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/.
  */
 
-import { ChangeDetectionStrategy, ChangeDetectorRef, Component, OnInit, ViewChild, inject } from '@angular/core';
+import { TELLER_AML_POSTING_AVAILABLE } from '../aml/teller-aml-posting';
+import { TellerAmlScreeningComponent } from '../aml/teller-aml-screening.component';
+import { TellerAmlTransaction } from '../aml/teller-aml.service';
+
+import {
+  ChangeDetectionStrategy,
+  ChangeDetectorRef,
+  Component,
+  DestroyRef,
+  OnInit,
+  ViewChild,
+  inject
+} from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormArray, FormBuilder, FormControl, FormGroup, Validators } from '@angular/forms';
 import { MatButtonToggleModule } from '@angular/material/button-toggle';
 import { MatListModule } from '@angular/material/list';
@@ -15,6 +28,7 @@ import { MatStepper, MatStepperModule } from '@angular/material/stepper';
 import { MatTabsModule } from '@angular/material/tabs';
 import { ActivatedRoute, Router } from '@angular/router';
 import { FaIconComponent } from '@fortawesome/angular-fontawesome';
+import { _ as extract } from '@ngx-translate/core';
 import { finalize } from 'rxjs';
 
 import { AuthenticationService } from 'app/core/authentication/authentication.service';
@@ -44,6 +58,206 @@ type DenominationGroup = FormGroup<{
   quantity: FormControl<number | null>;
 }>;
 
+/** Existing administration screens, gated by the same permissions as their navigation entries. */
+const CONFIGURATION_ACTIONS = {
+  users: { route: '/appusers', label: extract('labels.menus.Users'), permission: 'READ_USER' },
+  staff: {
+    route: '/organization/employees',
+    label: extract('labels.heading.Manage Employees'),
+    permission: 'READ_STAFF'
+  },
+  tellers: {
+    route: '/organization/tellers',
+    label: extract('labels.heading.Teller / Cashier Management'),
+    permission: 'READ_TELLER'
+  }
+};
+
+type ConfigurationAction = (typeof CONFIGURATION_ACTIONS)[keyof typeof CONFIGURATION_ACTIONS];
+
+/**
+ * Why no teller context is available. Issues with administrative actions are configuration problems an
+ * administrator can correct; the others are access, transport, and response failures.
+ */
+export type CreditPaymentContextIssue =
+  | 'contextRequired'
+  | 'officeRequired'
+  | 'contextChanged'
+  | 'staffInactive'
+  | 'officeMismatch'
+  | 'cashierNotAllocated'
+  | 'allocationAmbiguous'
+  | 'forbidden'
+  | 'sessionExpired'
+  | 'unavailable'
+  | 'invalidResponse'
+  | 'unknown';
+
+interface ContextIssueDefinition {
+  title: string;
+  message: string;
+  retry: boolean;
+  actions: ConfigurationAction[];
+}
+
+const CONTEXT_ISSUES: Record<CreditPaymentContextIssue, ContextIssueDefinition> = {
+  contextRequired: {
+    title: extract('creditPayment.configuration.contextRequired.title'),
+    message: extract('creditPayment.configuration.contextRequired.message'),
+    retry: true,
+    actions: [
+      CONFIGURATION_ACTIONS.users,
+      CONFIGURATION_ACTIONS.staff
+    ]
+  },
+  officeRequired: {
+    title: extract('creditPayment.configuration.officeRequired.title'),
+    message: extract('creditPayment.configuration.officeRequired.message'),
+    retry: true,
+    actions: [CONFIGURATION_ACTIONS.users]
+  },
+  contextChanged: {
+    title: extract('creditPayment.configuration.contextChanged.title'),
+    message: extract('creditPayment.configuration.contextChanged.message'),
+    retry: true,
+    actions: [CONFIGURATION_ACTIONS.users]
+  },
+  staffInactive: {
+    title: extract('creditPayment.configuration.staffInactive.title'),
+    message: extract('creditPayment.configuration.staffInactive.message'),
+    retry: true,
+    actions: [CONFIGURATION_ACTIONS.staff]
+  },
+  officeMismatch: {
+    title: extract('creditPayment.configuration.officeMismatch.title'),
+    message: extract('creditPayment.configuration.officeMismatch.message'),
+    retry: true,
+    actions: [
+      CONFIGURATION_ACTIONS.users,
+      CONFIGURATION_ACTIONS.staff
+    ]
+  },
+  cashierNotAllocated: {
+    title: extract('creditPayment.configuration.cashierNotAllocated.title'),
+    message: extract('creditPayment.configuration.cashierNotAllocated.message'),
+    retry: true,
+    actions: [CONFIGURATION_ACTIONS.tellers]
+  },
+  allocationAmbiguous: {
+    title: extract('creditPayment.configuration.allocationAmbiguous.title'),
+    message: extract('creditPayment.configuration.allocationAmbiguous.message'),
+    retry: true,
+    actions: [CONFIGURATION_ACTIONS.tellers]
+  },
+  forbidden: {
+    title: extract('creditPayment.configuration.forbidden.title'),
+    message: extract('creditPayment.configuration.forbidden.message'),
+    retry: false,
+    actions: []
+  },
+  sessionExpired: {
+    title: extract('creditPayment.configuration.sessionExpired.title'),
+    message: extract('creditPayment.configuration.sessionExpired.message'),
+    retry: false,
+    actions: []
+  },
+  unavailable: {
+    title: extract('creditPayment.configuration.unavailable.title'),
+    message: extract('creditPayment.configuration.unavailable.message'),
+    retry: true,
+    actions: []
+  },
+  invalidResponse: {
+    title: extract('creditPayment.configuration.invalidResponse.title'),
+    message: extract('creditPayment.configuration.invalidResponse.message'),
+    retry: true,
+    actions: []
+  },
+  unknown: {
+    title: extract('creditPayment.configuration.unknown.title'),
+    message: extract('creditPayment.errors.configuration'),
+    retry: true,
+    actions: []
+  }
+};
+
+/**
+ * Savings Plugin teller-context rule codes (`error.msg.base.teller.credit.payment.<code>`). The combined
+ * `cashier.context.required` code is also sent by older plugins when only the office is missing.
+ */
+const CONTEXT_ERROR_PREFIX = 'error.msg.base.teller.credit.payment.';
+const CONTEXT_ERROR_CODES: Record<string, CreditPaymentContextIssue> = {
+  'cashier.context.required': 'contextRequired',
+  'cashier.office.required': 'officeRequired',
+  'cashier.context.changed': 'contextChanged',
+  'cashier.staff.inactive': 'staffInactive',
+  'cashier.office.mismatch': 'officeMismatch',
+  'cashier.not.allocated': 'cashierNotAllocated',
+  'cashier.allocation.ambiguous': 'allocationAmbiguous'
+};
+
+/** Reads the globalisation codes of a Fineract error envelope, most specific (nested) first. */
+function errorCodes(body: unknown): string[] {
+  const envelope = body as { userMessageGlobalisationCode?: unknown; errors?: unknown } | null;
+  const nested = Array.isArray(envelope?.errors)
+    ? envelope.errors.map(
+        (error) => (error as { userMessageGlobalisationCode?: unknown })?.userMessageGlobalisationCode
+      )
+    : [];
+  return [
+    ...nested,
+    envelope?.userMessageGlobalisationCode
+  ].filter((code): code is string => typeof code === 'string');
+}
+
+/** A teller configuration rule the backend rejected, or undefined for any other failure. */
+function configurationIssue(error: unknown): CreditPaymentContextIssue | undefined {
+  return errorCodes((error as { error?: unknown })?.error)
+    .filter((code) => code.startsWith(CONTEXT_ERROR_PREFIX))
+    .map((code) => CONTEXT_ERROR_CODES[code.slice(CONTEXT_ERROR_PREFIX.length)])
+    .find(Boolean);
+}
+
+/** Classifies a failed context request by status and error code, never by message text. */
+function classifyContextFailure(error: unknown): CreditPaymentContextIssue {
+  const status = (error as { status?: number })?.status;
+  if (status === 401) {
+    return 'sessionExpired';
+  }
+  if (status === 0 || (status ?? 0) >= 500) {
+    return 'unavailable';
+  }
+  const codes = errorCodes((error as { error?: unknown })?.error);
+  if (codes.includes('error.msg.not.authorized')) {
+    return 'forbidden';
+  }
+  return configurationIssue(error) ?? (status === 403 && !codes.length ? 'forbidden' : 'unknown');
+}
+
+function isFineractId(id: unknown): boolean {
+  return (
+    (typeof id === 'number' && Number.isSafeInteger(id) && id > 0) || (typeof id === 'string' && /^[1-9]\d*$/.test(id))
+  );
+}
+
+/** Payments are enabled only for a context that carries every identifier the backend must assign. */
+function isCompleteContext(context: CreditPaymentContext | null | undefined): context is CreditPaymentContext {
+  if (!context || typeof context.businessDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(context.businessDate)) {
+    return false;
+  }
+  const identifiers: unknown[] = [
+    context.officeId,
+    context.tellerId,
+    context.cashierId
+  ];
+  const lists: unknown[] = [
+    context.denominations,
+    context.banks,
+    context.paymentTypes
+  ];
+  return identifiers.every(isFineractId) && lists.every((list) => Array.isArray(list));
+}
+
 @Component({
   selector: 'mifosx-credit-payment',
   templateUrl: './credit-payment.component.html',
@@ -55,7 +269,8 @@ type DenominationGroup = FormGroup<{
     MatProgressSpinnerModule,
     MatStepperModule,
     MatTabsModule,
-    FaIconComponent
+    FaIconComponent,
+    TellerAmlScreeningComponent
   ],
   changeDetection: ChangeDetectionStrategy.OnPush
 })
@@ -66,6 +281,7 @@ export class CreditPaymentComponent implements OnInit {
   private cdr = inject(ChangeDetectorRef);
   private route = inject(ActivatedRoute);
   private router = inject(Router);
+  private destroyRef = inject(DestroyRef);
 
   @ViewChild(MatStepper) stepper?: MatStepper;
 
@@ -104,6 +320,8 @@ export class CreditPaymentComponent implements OnInit {
   });
 
   context?: CreditPaymentContext;
+  contextIssue?: CreditPaymentContextIssue;
+  configurationActions: ConfigurationAction[] = [];
   customers: CreditPaymentCustomer[] = [];
   loans: CreditPaymentLoan[] = [];
   selectedCustomer?: CreditPaymentCustomer;
@@ -128,6 +346,10 @@ export class CreditPaymentComponent implements OnInit {
   canReturn = false;
   private createIdempotencyKey = this.newIdempotencyKey('credit-payment');
   private clearIdempotencyKey?: string;
+  private previewRevision = 0;
+  amlTransaction: TellerAmlTransaction | null = null;
+  clearCheckScreening: TellerAmlTransaction | null = null;
+  readonly amlPostingAvailable = TELLER_AML_POSTING_AVAILABLE;
   private returnIdempotencyKey?: string;
 
   get denominations(): FormArray<DenominationGroup> {
@@ -147,8 +369,30 @@ export class CreditPaymentComponent implements OnInit {
   }
 
   get paymentTypes(): BaseTellerOption[] {
-    const isCash = this.paymentMethod === 'CASH';
-    return (this.context?.paymentTypes ?? []).filter((type) => type.isCashPayment === isCash);
+    return this.paymentTypesFor(this.paymentMethod);
+  }
+
+  /** Cash needs a cash payment type; denominations are checked per loan currency once a loan is selected. */
+  get cashAvailable(): boolean {
+    return this.methodAvailable('CASH');
+  }
+
+  get checkAvailable(): boolean {
+    return this.methodAvailable('CHECK');
+  }
+
+  get contextIssueText(): { title: string; message: string } | undefined {
+    return this.contextIssue ? CONTEXT_ISSUES[this.contextIssue] : undefined;
+  }
+
+  /** Configuration problems an administrator can correct, as opposed to access or transport failures. */
+  get isConfigurationIssue(): boolean {
+    return !!this.contextIssue && CONTEXT_ISSUES[this.contextIssue].actions.length > 0;
+  }
+
+  /** Retrying cannot grant permissions or restore an expired session, so it is offered only where it can help. */
+  get canRetryContext(): boolean {
+    return !!this.contextIssue && CONTEXT_ISSUES[this.contextIssue].retry;
   }
 
   get totalCashUnits(): bigint {
@@ -198,32 +442,34 @@ export class CreditPaymentComponent implements OnInit {
       this.errorMessage = 'creditPayment.errors.noReadPermission';
       return;
     }
-    this.paymentForm.valueChanges.subscribe(() => this.invalidatePreview());
-    this.cashForm.valueChanges.subscribe(() => this.invalidatePreview());
-    this.checkForm.valueChanges.subscribe(() => this.invalidatePreview());
+    this.paymentForm.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => this.invalidatePreview());
+    this.cashForm.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => this.invalidatePreview());
+    this.checkForm.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => this.invalidatePreview());
     this.loadContext();
+    // An issued receipt needs only read and reprint access, not a cashier assignment for new payments.
+    this.loadReceiptFromUrl();
   }
 
+  /** Loads the authoritative teller context; a request already in flight is never duplicated. */
   loadContext(): void {
+    if (this.isLoading) {
+      return;
+    }
     this.isLoading = true;
     this.errorMessage = '';
     this.baseTellerService
-      .getCreditPaymentContext()
+      .getCreditPaymentContext({ localErrors: true })
       .pipe(
+        takeUntilDestroyed(this.destroyRef),
         finalize(() => {
           this.isLoading = false;
           this.cdr.markForCheck();
         })
       )
       .subscribe({
-        next: (context) => {
-          this.context = context;
-          this.methodChanged();
-          this.loadReceiptFromUrl();
-        },
-        error: (error: unknown) => {
-          this.errorMessage = this.extractErrorMessage(error) || 'creditPayment.errors.configuration';
-        }
+        next: (context) =>
+          isCompleteContext(context) ? this.applyContext(context) : this.rejectContext('invalidResponse'),
+        error: (error: unknown) => this.rejectContext(classifyContextFailure(error))
       });
   }
 
@@ -338,15 +584,17 @@ export class CreditPaymentComponent implements OnInit {
     this.paymentForm.markAllAsTouched();
     this.cashForm.markAllAsTouched();
     this.checkForm.markAllAsTouched();
-    if (!this.paymentDetailsValid || this.isPreviewing) {
+    if (!this.context || !this.paymentDetailsValid || this.isPreviewing) {
       return;
     }
     this.isPreviewing = true;
     this.errorMessage = '';
     const request = this.buildRequest(false);
+    const revision = this.previewRevision;
     this.baseTellerService
       .previewCreditPayment(request)
       .pipe(
+        takeUntilDestroyed(this.destroyRef),
         finalize(() => {
           this.isPreviewing = false;
           this.cdr.markForCheck();
@@ -354,19 +602,42 @@ export class CreditPaymentComponent implements OnInit {
       )
       .subscribe({
         next: (preview) => {
+          if (revision !== this.previewRevision) return;
+          if (
+            !preview ||
+            String(preview.loanId) !== String(request.loanId) ||
+            preview.currencyCode !== request.currencyCode ||
+            preview.paymentMethod !== request.paymentMethod ||
+            Number(preview.paymentAmount) !== Number(request.amount)
+          ) {
+            this.errorMessage = 'creditPayment.errors.preview';
+            return;
+          }
+          this.amlTransaction = {
+            operation: 'CREDIT_PAYMENT',
+            clientId: Number(request.clientId),
+            accountId: Number(request.loanId),
+            amount: String(request.amount),
+            method: request.paymentMethod,
+            paymentTypeId: Number(request.paymentTypeId),
+            currency: request.currencyCode,
+            transactionDate: request.transactionDate
+          };
           this.createIdempotencyKey = this.newIdempotencyKey('credit-payment');
           this.preview = preview;
           this.selectedStepIndex = 3;
           this.stepper?.next();
         },
         error: (error: unknown) => {
-          this.errorMessage = this.extractErrorMessage(error) || 'creditPayment.errors.preview';
+          if (!this.rejectStaleConfiguration(error)) {
+            this.errorMessage = this.extractErrorMessage(error) || 'creditPayment.errors.preview';
+          }
         }
       });
   }
 
   submitPayment(): void {
-    if (!this.preview || !this.canCreate || this.isSubmitting) {
+    if (!this.amlPostingAvailable || !this.preview || !this.context || !this.canCreate || this.isSubmitting) {
       return;
     }
     this.isSubmitting = true;
@@ -382,7 +653,10 @@ export class CreditPaymentComponent implements OnInit {
       .subscribe({
         next: (receipt) => this.showReceipt(receipt),
         error: (error: unknown) => {
-          this.errorMessage = this.extractErrorMessage(error) || 'creditPayment.errors.submit';
+          // Other failures keep the preview and idempotency key so a retry cannot post twice.
+          if (!this.rejectStaleConfiguration(error)) {
+            this.errorMessage = this.extractErrorMessage(error) || 'creditPayment.errors.submit';
+          }
         }
       });
   }
@@ -414,8 +688,22 @@ export class CreditPaymentComponent implements OnInit {
       });
   }
 
+  screenCheckClearance(): void {
+    if (!this.receipt || !this.canClear || !this.canCreate || !this.canTransitionCheck()) return;
+    this.clearCheckScreening = {
+      operation: 'CREDIT_PAYMENT',
+      clientId: Number(this.receipt.clientId),
+      accountId: Number(this.receipt.loanId),
+      amount: String(this.receipt.amount),
+      method: 'CHECK',
+      paymentTypeId: Number(this.receipt.paymentTypeId),
+      currency: this.receipt.currencyCode,
+      transactionDate: this.context?.businessDate ?? this.receipt.businessDate
+    };
+  }
+
   clearCheck(): void {
-    if (!this.canClear || !this.canTransitionCheck() || this.isTransitioning) {
+    if (!this.amlPostingAvailable || !this.canClear || !this.canTransitionCheck() || this.isTransitioning) {
       return;
     }
     this.clearIdempotencyKey ??= this.newIdempotencyKey('credit-check-clear');
@@ -449,7 +737,7 @@ export class CreditPaymentComponent implements OnInit {
     this.stepper?.reset();
     this.selectedStepIndex = 0;
     this.customerForm.reset({ search: '' });
-    this.paymentForm.reset({ paymentMethod: 'CASH', amount: '', paymentTypeId: null, note: '' });
+    this.paymentForm.reset({ paymentMethod: this.availableMethod('CASH'), amount: '', paymentTypeId: null, note: '' });
     this.checkForm.reset({
       bankId: null,
       checkType: '',
@@ -468,6 +756,8 @@ export class CreditPaymentComponent implements OnInit {
     this.denominations.clear();
     this.createIdempotencyKey = this.newIdempotencyKey('credit-payment');
     this.clearIdempotencyKey = undefined;
+    this.amlTransaction = null;
+    this.clearCheckScreening = null;
     this.returnIdempotencyKey = undefined;
     this.methodChanged();
     void this.router.navigate([], {
@@ -560,6 +850,7 @@ export class CreditPaymentComponent implements OnInit {
 
   private showReceipt(receipt: CreditPaymentReceipt): void {
     this.receipt = receipt;
+    this.clearCheckScreening = null;
     this.selectedStepIndex = 4;
     this.stepper?.next();
     void this.router.navigate([], {
@@ -591,12 +882,23 @@ export class CreditPaymentComponent implements OnInit {
       });
   }
 
+  /** Re-reads the selected loan; a response for a selection the operator has since changed is discarded. */
   private refreshSelectedLoan(): void {
-    if (!this.selectedLoan) {
+    const customerId = this.selectedCustomer?.clientId;
+    const loanId = this.selectedLoan?.id;
+    if (customerId === undefined || loanId === undefined) {
       return;
     }
-    this.baseTellerService.getCreditPaymentLoan(this.selectedLoan.id).subscribe({
+    this.baseTellerService.getCreditPaymentLoan(loanId).subscribe({
       next: (loan) => {
+        if (
+          String(this.selectedCustomer?.clientId) !== String(customerId) ||
+          String(this.selectedLoan?.id) !== String(loanId) ||
+          String(loan.clientId) !== String(customerId) ||
+          String(loan.id) !== String(loanId)
+        ) {
+          return;
+        }
         this.selectedLoan = loan;
         this.cdr.markForCheck();
       }
@@ -607,12 +909,85 @@ export class CreditPaymentComponent implements OnInit {
     return this.receipt?.status === 'PENDING_COLLECTION' && this.receipt.check?.status === 'PENDING_COLLECTION';
   }
 
+  private applyContext(context: CreditPaymentContext): void {
+    this.context = context;
+    this.contextIssue = undefined;
+    this.configurationActions = [];
+    const method = this.availableMethod(this.paymentMethod);
+    if (method !== this.paymentMethod) {
+      this.paymentForm.controls.paymentMethod.setValue(method, { emitEvent: false });
+    }
+    this.reconcilePaymentDetails();
+  }
+
+  /** No context is kept after a failure, so nothing can be previewed or submitted until a reload succeeds. */
+  private rejectContext(issue: CreditPaymentContextIssue): void {
+    this.context = undefined;
+    this.contextIssue = issue;
+    this.configurationActions = CONTEXT_ISSUES[issue].actions.filter((action) => this.hasPermission(action.permission));
+    this.invalidatePreview();
+  }
+
+  /** A teller-configuration rejection of a preview or payment means the loaded context is stale. */
+  private rejectStaleConfiguration(error: unknown): boolean {
+    const issue = configurationIssue(error);
+    if (issue) {
+      this.rejectContext(issue);
+    }
+    return !!issue;
+  }
+
+  /**
+   * Keeps only the selections the authoritative configuration still offers. An in-progress payment
+   * returns to the payment details step, because any earlier preview no longer applies.
+   */
+  private reconcilePaymentDetails(): void {
+    const paymentTypeId = this.paymentForm.controls.paymentTypeId;
+    if (!this.paymentTypes.some((type) => String(type.id) === String(paymentTypeId.value))) {
+      paymentTypeId.setValue(this.paymentTypes.length === 1 ? this.paymentTypes[0].id : null, { emitEvent: false });
+    }
+    if (!this.selectedBank) {
+      this.checkForm.controls.bankId.setValue(null, { emitEvent: false });
+    }
+    if (this.selectedLoan && !this.receipt) {
+      const configured = this.loanDenominations().map(
+        (denomination) => `${denomination.identifier}:${denomination.value}`
+      );
+      const current = this.denominations.controls.map(
+        (denomination) => `${denomination.controls.denominationId.value}:${denomination.controls.value.value}`
+      );
+      if (configured.join() !== current.join()) {
+        this.setDenominations();
+      }
+      this.refreshSelectedLoan();
+      this.selectedStepIndex = Math.min(this.selectedStepIndex, 2);
+    }
+    this.invalidatePreview();
+  }
+
+  private paymentTypesFor(method: CreditPaymentMethod): BaseTellerOption[] {
+    const isCash = method === 'CASH';
+    return (this.context?.paymentTypes ?? []).filter((type) => type.isCashPayment === isCash);
+  }
+
+  private methodAvailable(method: CreditPaymentMethod): boolean {
+    return this.paymentTypesFor(method).length > 0 && (method === 'CASH' || this.banks.length > 0);
+  }
+
+  /** Cash and check are configured independently: keep the preferred method unless only the other works. */
+  private availableMethod(preferred: CreditPaymentMethod): CreditPaymentMethod {
+    const alternative: CreditPaymentMethod = preferred === 'CASH' ? 'CHECK' : 'CASH';
+    return !this.methodAvailable(preferred) && this.methodAvailable(alternative) ? alternative : preferred;
+  }
+
+  private loanDenominations(): CreditPaymentDenominationConfiguration[] {
+    const currency = this.selectedLoan?.currencyCode;
+    return (this.context?.denominations ?? []).filter((denomination) => denomination.currencyCode === currency);
+  }
+
   private setDenominations(): void {
     this.denominations.clear();
-    const currency = this.selectedLoan?.currencyCode;
-    (this.context?.denominations ?? [])
-      .filter((denomination) => denomination.currencyCode === currency)
-      .forEach((denomination) => this.denominations.push(this.denominationControl(denomination)));
+    this.loanDenominations().forEach((denomination) => this.denominations.push(this.denominationControl(denomination)));
   }
 
   private denominationControl(denomination: CreditPaymentDenominationConfiguration): DenominationGroup {
@@ -637,6 +1012,8 @@ export class CreditPaymentComponent implements OnInit {
   }
 
   private invalidatePreview(): void {
+    this.previewRevision++;
+    this.amlTransaction = null;
     if (this.receipt) {
       return;
     }

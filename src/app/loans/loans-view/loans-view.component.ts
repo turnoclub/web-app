@@ -64,6 +64,7 @@ import { LoanProducts } from 'app/products/loan-products/loan-products';
 import { LoanProductBaseComponent } from 'app/products/loan-products/common/loan-product-base.component';
 import { AnpaAccessService } from '../services/anpa-access.service';
 import { SystemService } from 'app/system/system.service';
+import { environment } from 'environments/environment';
 
 @Component({
   selector: 'mifosx-loans-view',
@@ -133,6 +134,10 @@ export class LoansViewComponent extends LoanProductBaseComponent implements OnIn
   currency: Currency;
   loanReAged = false;
   loanReAmortized = false;
+
+  get npaAccountingEnabled(): boolean {
+    return environment.enableNpaAccounting;
+  }
 
   constructor() {
     super();
@@ -336,7 +341,7 @@ export class LoansViewComponent extends LoanProductBaseComponent implements OnIn
         this.buttonConfig.addOption({
           name: 'Edit Repayment Schedule',
           icon: 'edit',
-          taskPermissionName: 'ADJUST_REPAYMENT_SCHEDULE'
+          taskPermissionName: 'CREATESCHEDULEEXCEPTIONS_LOAN'
         });
       }
     } else if (this.status === 'Approved') {

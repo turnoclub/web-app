@@ -6,10 +6,14 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/.
  */
 
-import { provideHttpClient } from '@angular/common/http';
+import { HTTP_INTERCEPTORS, withInterceptorsFromDi, provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 
+import { AlertService } from 'app/core/alert/alert.service';
+import { TranslateService } from '@ngx-translate/core';
+import { BYPASS_HTTP_CACHE } from 'app/core/http/cache.interceptor';
+import { ErrorHandlerInterceptor, HANDLE_HTTP_ERROR_LOCALLY } from 'app/core/http/error-handler.interceptor';
 import { CheckerInboxCountService } from './checker-inbox-count.service';
 import { TasksService } from './tasks.service';
 import { serializeMakerCheckerDate } from './checker-inbox-and-tasks-tabs/checker-inbox/maker-checker-date-serializer';
@@ -151,7 +155,7 @@ describe('TasksService maker-checker search', () => {
 
   it('preserves exact mass-rejection decimal tokens at the HTTP boundary', () => {
     let response: any;
-    service.getCreditApplications({ limit: 10, offset: 0 }, true).subscribe((data) => (response = data));
+    service.getCreditApplications({ limit: 10, offset: 0 }).subscribe((data) => (response = data));
     const request = httpMock.expectOne((req) => req.url === '/v2/credit-applications');
     expect(request.request.responseType).toBe('text');
     request.flush(
@@ -159,6 +163,25 @@ describe('TasksService maker-checker search', () => {
     );
     expect(response.pageItems[0].amount).toBe('90071992547409.91');
     expect(response.pageItems[0].accountNo).toBe('0000042');
+  });
+
+  it('lets callers with inline error states skip the global error alert', () => {
+    service.getCreditApplications({ limit: 1 }).subscribe();
+    service.getCreditApplications({ limit: 1 }, false).subscribe();
+    service.getEnrollmentCases({ view: 'enrollment' }).subscribe();
+    service.getEnrollmentCases({ view: 'enrollment' }, false).subscribe();
+    const credit = httpMock.match((req) => req.url === '/v2/credit-applications');
+    const enrollment = httpMock.match((req) => req.url === '/v2/onboarding/cases');
+    expect(credit.map((req) => req.request.context.get(HANDLE_HTTP_ERROR_LOCALLY))).toEqual([
+      true,
+      false
+    ]);
+    expect(enrollment.map((req) => req.request.context.get(HANDLE_HTTP_ERROR_LOCALLY))).toEqual([
+      true,
+      false
+    ]);
+    credit.forEach((req) => req.flush('{"totalFilteredRecords":0,"pageItems":[]}'));
+    enrollment.forEach((req) => req.flush({ totalFilteredRecords: 0, pageItems: [] }));
   });
 
   it('requests credit applications with only populated server-side parameters', () => {
@@ -182,11 +205,22 @@ describe('TasksService maker-checker search', () => {
     expect(request.request.params.get('productId')).toBe('7');
     expect(request.request.params.get('minAmount')).toBe('1000');
     expect(request.request.params.get('currencyCode')).toBe('USD');
+    expect(request.request.context.get(BYPASS_HTTP_CACHE)).toBe(true);
     expect(request.request.params.get('offset')).toBe('20');
     expect(request.request.params.get('limit')).toBe('10');
     expect(request.request.params.get('orderBy')).toBe('submittedOnDate');
     expect(request.request.params.get('sortOrder')).toBe('DESC');
-    request.flush({ totalFilteredRecords: 0, pageItems: [] });
+    request.flush('{"totalFilteredRecords":0,"pageItems":[]}');
+  });
+
+  it('preserves numeric credit amount tokens before JSON parsing loses precision', () => {
+    let result: any;
+    service.getCreditApplications().subscribe((value) => (result = value));
+    const request = httpMock.expectOne('/v2/credit-applications');
+    expect(request.request.responseType).toBe('text');
+    request.flush('{"totalFilteredRecords":1,"pageItems":[{"loanId":42,"amount":9999999999999.99}]}');
+    expect(result.pageItems[0].amount).toBe('9999999999999.99');
+    expect(result.pageItems[0].loanId).toBe(42);
   });
 
   it('converts the epoch-seconds madeOnDate served by /makercheckers to milliseconds', () => {
@@ -240,6 +274,7 @@ describe('TasksService maker-checker search', () => {
       .subscribe();
 
     const request = httpMock.expectOne((req) => req.url === '/v2/onboarding/cases');
+    expect(request.request.context.get(HANDLE_HTTP_ERROR_LOCALLY)).toBe(true);
     expect(request.request.params.get('view')).toBe('enrollment');
     expect(request.request.params.get('clientId')).toBe('123');
     expect(request.request.params.get('offset')).toBe('20');
@@ -273,6 +308,25 @@ describe('TasksService maker-checker search', () => {
     request.flush({ totalFilteredRecords: 0, pageItems: [] });
   });
 
+  it('uses the verified prospect search and office-scope parameters', () => {
+    service
+      .getPendingProspects({
+        q: 'Synthetic folio',
+        officeId: 42,
+        offset: 0,
+        limit: 10,
+        orderBy: 'prospectId',
+        sortOrder: 'ASC'
+      })
+      .subscribe();
+    const request = httpMock.expectOne((req) => req.url === '/v2/prospects');
+    expect(request.request.method).toBe('GET');
+    expect(request.request.params.get('q')).toBe('Synthetic folio');
+    expect(request.request.params.get('officeId')).toBe('42');
+    expect(request.request.params.has('search')).toBe(false);
+    request.flush({ totalFilteredRecords: 0, pageItems: [] });
+  });
+
   it('omits empty pending prospect filters', () => {
     service
       .getPendingProspects({
@@ -293,5 +347,40 @@ describe('TasksService maker-checker search', () => {
     expect(request.request.params.get('offset')).toBe('0');
     expect(request.request.params.get('limit')).toBe('10');
     request.flush({ totalFilteredRecords: 0, pageItems: [] });
+  });
+});
+
+describe('TasksService enrollment errors with the application interceptor', () => {
+  let httpMock: HttpTestingController;
+  let service: TasksService;
+  const alert = jest.fn();
+  beforeEach(() => {
+    alert.mockClear();
+    TestBed.configureTestingModule({ providers: [
+        TasksService,
+        provideHttpClient(withInterceptorsFromDi()),
+        provideHttpClientTesting(),
+        { provide: HTTP_INTERCEPTORS, useClass: ErrorHandlerInterceptor, multi: true },
+        { provide: AlertService, useValue: { alert } },
+        { provide: TranslateService, useValue: { instant: (key: string) => key } }
+      ] });
+    service = TestBed.inject(TasksService);
+    httpMock = TestBed.inject(HttpTestingController);
+  });
+  afterEach(() => httpMock.verify());
+  it.each([
+    401,
+    403,
+    404,
+    500
+  ])('passes HTTP %s to the consultation without a global alert', (status) => {
+    let errorStatus: number | null = null;
+    service.getEnrollmentCases({ view: 'enrollment', limit: 10, offset: 0 }).subscribe({
+      error: (error) => (errorStatus = error.status)
+    });
+    const request = httpMock.expectOne((req) => req.url === '/v2/onboarding/cases');
+    request.flush({ defaultUserMessage: 'Resource not found' }, { status, statusText: 'Synthetic error' });
+    expect(errorStatus).toBe(status);
+    expect(alert).not.toHaveBeenCalled();
   });
 });

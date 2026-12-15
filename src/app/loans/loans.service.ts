@@ -33,6 +33,11 @@ import {
 } from './models/working-capital/working-capital-loan-account.model';
 import { parseExactJson } from 'app/products/saving-products/product-editor/interest-rate.model';
 import { CreditOriginationBoard } from './models/credit-origination-board.model';
+import {
+  CREDIT_ORIGINATION_DASHBOARD_MAX_LIMIT,
+  CREDIT_ORIGINATION_DASHBOARD_MAX_OFFSET,
+  CreditOriginationDashboardQuery
+} from './models/credit-origination-dashboard.model';
 
 /**
  * Loans service.
@@ -52,6 +57,8 @@ const DATE_AWARE_WORKING_CAPITAL_TEMPLATE_COMMANDS: ReadonlySet<WorkingCapitalTr
   'prepayLoan'
 ]);
 
+import { LoanPortfolioPage, LoanPortfolioQuery } from './models/loan-portfolio.model';
+
 @Injectable({
   providedIn: 'root'
 })
@@ -60,21 +67,8 @@ export class LoansService {
   private settingsService = inject(SettingsService);
   private dateUtils = inject(Dates);
 
-  /**
-   * Retrieves a single page of loans for the loans list screen.
-   *
-   * The Fineract `/loans` endpoint on this deployment does not honor server-side
-   * text search or the (removed) `sqlSearch` status filter, so the component loads
-   * the full set (search / status-filter / sort / paging all run on the client) —
-   * but it does so progressively, page by page, so the first rows render quickly
-   * instead of blocking on the whole dataset. See `LoansComponent`.
-   * @param {number} offset Row offset.
-   * @param {number} limit Page size.
-   * @returns {Observable<any>} A Fineract page (`{ pageItems, totalFilteredRecords }`).
-   */
-  getLoansPage(offset: number, limit: number): Observable<any> {
-    const httpParams = new HttpParams().set('offset', offset.toString()).set('limit', limit.toString());
-    return this.http.get('/loans', { params: httpParams });
+  searchLoanPortfolio(query: LoanPortfolioQuery): Observable<LoanPortfolioPage> {
+    return this.http.post<LoanPortfolioPage>('/v2/loans/search', query);
   }
 
   /**
@@ -84,6 +78,21 @@ export class LoansService {
    */
   getCreditOriginationBoard(creditApplicationId: number | string): Observable<CreditOriginationBoard> {
     return this.http.get<CreditOriginationBoard>(`/v2/credit-applications/${creditApplicationId}/origination-board`);
+  }
+
+  /**
+   * Retrieves the office-scoped credit origination dashboard (KPIs, stage distribution, stalled page).
+   * Unselected filters are omitted and paging is kept inside the backend's accepted bounds.
+   * @param query Optional office/product filters and stalled-application paging.
+   * @returns The raw dashboard response; callers validate it before display.
+   */
+  getCreditOriginationDashboard(query: CreditOriginationDashboardQuery): Observable<unknown> {
+    let params = new HttpParams()
+      .set('offset', Math.min(Math.max(Math.trunc(query.offset), 0), CREDIT_ORIGINATION_DASHBOARD_MAX_OFFSET))
+      .set('limit', Math.min(Math.max(Math.trunc(query.limit), 1), CREDIT_ORIGINATION_DASHBOARD_MAX_LIMIT));
+    if (query.officeId) params = params.set('officeId', query.officeId);
+    if (query.productId) params = params.set('productId', query.productId);
+    return this.http.get<unknown>('/v2/credit-applications/origination-dashboard', { params });
   }
 
   /**
@@ -472,29 +481,6 @@ export class LoansService {
   }
 
   /**
-   * Reads one page of rows from a loan datatable via the advanced query API.
-   *
-   * The loans list uses this to show custom-table columns: one paged request per
-   * table covers every loan, instead of a `/datatables/{name}/{loanId}` call per row.
-   * Dates are requested in ISO format so parsing is independent of the UI locale.
-   * @param {string} datatableName Registered datatable name.
-   * @param {string[]} resultColumns Columns to fetch (must include the `loan_id` FK).
-   * @param {number} page Zero-based page number.
-   * @param {number} size Page size.
-   * @returns {Observable<any>} A Spring page (`{ content, last, ... }`).
-   */
-  queryLoanDatatableRows(datatableName: string, resultColumns: string[], page: number, size: number): Observable<any> {
-    return this.http.post(`/datatables/${datatableName}/query`, {
-      request: { resultColumns },
-      page,
-      size,
-      dateFormat: 'yyyy-MM-dd',
-      dateTimeFormat: 'yyyy-MM-dd HH:mm:ss',
-      locale: 'en'
-    });
-  }
-
-  /**
    * @param loanId Loan Id of loan to get add datatable entry for.
    * @param datatableName Data Table name.
    * @param data Data.
@@ -765,8 +751,12 @@ export class LoansService {
    * @param {string} loanId Loan Id.
    * @returns {Observable<any>}
    */
-  getLoanApprovalTemplate(loanId: string): Observable<any> {
+  getLoanApprovalTemplate(loanId: string, exactAmounts = false): Observable<any> {
     const httpParams = new HttpParams().set('templateType', 'approval').set('associations', 'delinquency');
+    if (exactAmounts)
+      return this.http
+        .get(`/loans/${loanId}/template`, { params: httpParams, responseType: 'text' })
+        .pipe(map((text) => parseExactJson(text, ['approvalAmount'])));
     return this.http.get(`/loans/${loanId}/template`, { params: httpParams });
   }
 

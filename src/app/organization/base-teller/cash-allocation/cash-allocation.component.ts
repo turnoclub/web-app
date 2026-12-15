@@ -6,7 +6,18 @@
  * file, You can obtain one at http://mozilla.org/MPL/2.0/.
  */
 
-import { ChangeDetectionStrategy, ChangeDetectorRef, Component, DestroyRef, OnInit, inject } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  ChangeDetectorRef,
+  Component,
+  DestroyRef,
+  ElementRef,
+  Injector,
+  OnInit,
+  afterNextRender,
+  inject,
+  viewChild
+} from '@angular/core';
 import {
   AbstractControl,
   FormArray,
@@ -16,6 +27,7 @@ import {
   ValidationErrors,
   Validators
 } from '@angular/forms';
+import { ActivatedRoute } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { TranslateService, _ as extract } from '@ngx-translate/core';
 import { MatDialog } from '@angular/material/dialog';
@@ -40,6 +52,7 @@ import {
   FineractId
 } from '../base-teller.service';
 import { CashAllocationConfirmDialogComponent } from './cash-allocation-confirm-dialog.component';
+import { canConfigureDenominationCatalog } from '../denomination-catalog/denomination-catalog.guard';
 
 type DenominationGroup = FormGroup<{
   denominationId: FormControl<string>;
@@ -50,6 +63,31 @@ type DenominationGroup = FormGroup<{
 
 const integerValidator = (control: AbstractControl): ValidationErrors | null =>
   control.value === null || (Number.isSafeInteger(control.value) && control.value >= 0) ? null : { integer: true };
+
+/** Fineract financial activities a cash allocation posts to, by the ID a missing-mapping rejection reports. */
+const ACCOUNTING_MAPPINGS: ReadonlyMap<string, string> = new Map([
+  [
+    '101',
+    extract('labels.accounting.financialActivity.cashAtMainVault')
+  ],
+  [
+    '102',
+    extract('labels.accounting.financialActivity.cashAtTeller')
+  ],
+  [
+    '300',
+    extract('labels.accounting.financialActivity.openingBalancesTransferContra')
+  ]
+]);
+
+/** Mirrors Fineract's checks for the Financial Activity Mappings page and for creating a mapping. */
+function canConfigureAccountingMappings(permissions: readonly string[]): boolean {
+  return (
+    permissions.includes('ALL_FUNCTIONS') ||
+    (permissions.includes('CREATE_FINANCIALACTIVITYACCOUNT') &&
+      (permissions.includes('READ_FINANCIALACTIVITYACCOUNT') || permissions.includes('ALL_FUNCTIONS_READ')))
+  );
+}
 
 @Component({
   selector: 'mifosx-cash-allocation',
@@ -70,7 +108,12 @@ export class CashAllocationComponent implements OnInit {
   private destroyRef = inject(DestroyRef);
   private settingsService = inject(SettingsService);
   private translate = inject(TranslateService);
+  private route = inject(ActivatedRoute);
+  private injector = inject(Injector);
+  private readonly formActions = viewChild<ElementRef<HTMLElement>>('formActions');
   private contextRequests = new Subject<string | undefined>();
+  /** Currency named by the denomination catalog's return link; honoured once, and only when it is offered. */
+  private preferredCurrencyCode?: string;
 
   readonly operationTypes: CashAllocationType[] = [
     'SAFE_VAULT_OPENING',
@@ -103,6 +146,17 @@ export class CashAllocationComponent implements OnInit {
   canRead = false;
   canCreate = false;
   canReprint = false;
+  /** Catalog administrators get a link to configure missing denominations; tellers only see the guidance. */
+  canConfigureDenominations = false;
+  /** Financial activity named by a missing-mapping rejection, as a translation key. */
+  accountingMapping = '';
+  /** Accounting administrators get a link to Financial Activity Mappings; others are told whom to ask. */
+  canConfigureAccounting = false;
+  /**
+   * The backend rejected the preview or the post and nothing was posted. The error is then shown beside the Preview
+   * button, where the user is, not above a long breakdown.
+   */
+  private rejectedBeforePosting = false;
   private pendingRequest?: CashAllocationRequest;
   private pendingRecoveryStorageKey?: string;
   private pendingSignature = '';
@@ -183,10 +237,30 @@ export class CashAllocationComponent implements OnInit {
     );
   }
 
+  /** The backend returned an allocation ID: the transaction was posted and only its receipt is outstanding. */
+  get allocationRecorded(): boolean {
+    return this.pendingAllocationId !== undefined;
+  }
+
+  /** True while a rejection that posted nothing is rendered beside the form's actions instead of above the form. */
+  get showsErrorAtActions(): boolean {
+    return (
+      this.rejectedBeforePosting &&
+      !!this.errorMessage &&
+      !!this.context &&
+      !this.isLoading &&
+      !this.receipt &&
+      this.currencyOptions.length > 0
+    );
+  }
+
   ngOnInit(): void {
     this.canRead = this.hasPermission('READ_BASE_TELLER_CASH_ALLOCATION');
     this.canCreate = this.hasPermission('CREATE_BASE_TELLER_CASH_ALLOCATION');
     this.canReprint = this.hasPermission('REPRINT_BASE_TELLER_CASH_ALLOCATION');
+    const permissions = this.authenticationService.getCredentials()?.permissions ?? [];
+    this.canConfigureDenominations = canConfigureDenominationCatalog(permissions);
+    this.canConfigureAccounting = canConfigureAccountingMappings(permissions);
     if (!this.canRead) {
       this.errorMessage = 'cashAllocation.errors.noReadPermission';
       return;
@@ -204,6 +278,7 @@ export class CashAllocationComponent implements OnInit {
           this.context = undefined;
           this.denominations.clear();
           this.errorMessage = '';
+          this.rejectedBeforePosting = false;
           if (!Number.isSafeInteger(officeId) || officeId! <= 0) {
             this.errorMessage = 'cashAllocation.errors.office';
             return EMPTY;
@@ -217,6 +292,10 @@ export class CashAllocationComponent implements OnInit {
               if (currencyCode) return of(this.selectedContext(context, currencyCode));
               this.updateCurrencyOptions(context.currencies, scope, true);
               const previousCode = this.allocationForm.controls.currencyCode.value;
+              const preferredCode = this.currencyOptions.find(
+                (currency) => currency.code === this.preferredCurrencyCode
+              )?.code;
+              this.preferredCurrencyCode = undefined;
               if (this.currencyOptions.length === 0) {
                 this.allocationForm.controls.currencyCode.setValue('');
                 return of({ ...context, currencies: [] });
@@ -225,7 +304,7 @@ export class CashAllocationComponent implements OnInit {
                 this.allocationForm.controls.currencyCode.setValue('');
                 throw new Error('cashAllocation.errors.currencyUnavailable');
               }
-              const selectedCode = previousCode || this.currencyOptions[0].code;
+              const selectedCode = previousCode || preferredCode || this.currencyOptions[0].code;
               this.allocationForm.controls.currencyCode.setValue(selectedCode);
               return this.baseTellerService
                 .getCashAllocationContext(officeId!, selectedCode)
@@ -282,6 +361,8 @@ export class CashAllocationComponent implements OnInit {
       )
       .subscribe();
     this.restorePendingRequest();
+    const requestedCode = (this.route.snapshot.queryParamMap.get('currencyCode') ?? '').trim().toUpperCase();
+    if (!this.pendingRequest && /^[A-Z]{3}$/.test(requestedCode)) this.preferredCurrencyCode = requestedCode;
     this.loadContext(this.pendingRequest?.currencyCode);
   }
 
@@ -314,6 +395,7 @@ export class CashAllocationComponent implements OnInit {
 
   preview(): void {
     this.errorMessage = '';
+    this.rejectedBeforePosting = false;
     this.allocationForm.markAllAsTouched();
     const scope = this.recoveryStorageKey;
     if (this.context && this.contextScope !== scope) {
@@ -340,7 +422,8 @@ export class CashAllocationComponent implements OnInit {
           else this.openConfirmation(preview, request, scope);
         },
         error: (error: unknown) => {
-          this.errorMessage = this.extractErrorMessage(error) || 'cashAllocation.errors.preview';
+          this.showError(error, 'cashAllocation.errors.preview');
+          this.revealRejection();
         }
       });
   }
@@ -494,7 +577,9 @@ export class CashAllocationComponent implements OnInit {
       note: ''
     });
     this.denominations.controls.forEach((control) => control.controls.quantity.setValue(0));
-    this.loadContext();
+    // The currency list was validated for this scope already: refresh only the selected currency's balances and
+    // catalog. A changed tenant, user or office still discards it and rediscovers the currencies.
+    this.loadContext(this.allocationForm.controls.currencyCode.value || undefined);
   }
 
   private loadContext(currencyCode?: string): void {
@@ -675,6 +760,7 @@ export class CashAllocationComponent implements OnInit {
     this.allocationForm.disable();
     this.postAttempted = true;
     this.errorMessage = '';
+    this.rejectedBeforePosting = false;
     this.baseTellerService
       .createCashAllocation(request)
       .pipe(
@@ -718,13 +804,18 @@ export class CashAllocationComponent implements OnInit {
             status !== 429
           ) {
             this.clearPendingRequest();
+            this.revealRejection();
           } else if (this.pendingAllocationId === undefined) {
             // A rejection of a retry cannot resolve an earlier request whose response was lost.
             this.createOutcomeUncertain = true;
           }
-          this.errorMessage =
-            this.extractErrorMessage(error) ||
-            (this.pendingAllocationId === undefined ? 'cashAllocation.errors.create' : 'cashAllocation.errors.receipt');
+          if (this.pendingAllocationId === undefined) {
+            this.showError(error, 'cashAllocation.errors.create');
+          } else {
+            // The backend returned the allocation ID, so it posted: only reading its receipt failed. A backend
+            // message here would read as a failed transaction.
+            this.errorMessage = 'cashAllocation.errors.receipt';
+          }
         }
       });
   }
@@ -916,6 +1007,39 @@ export class CashAllocationComponent implements OnInit {
       (permission.startsWith('READ_') && permissions.includes('ALL_FUNCTIONS_READ')) ||
       permissions.includes(permission)
     );
+  }
+
+  /** Shows a rejection beside the actions and keeps the alert, its guidance and Preview on screen together. */
+  private revealRejection(): void {
+    this.rejectedBeforePosting = true;
+    afterNextRender(() => this.formActions()?.nativeElement.scrollIntoView({ block: 'nearest' }), {
+      injector: this.injector
+    });
+  }
+
+  /** Shows a rejection, naming the financial activity when Fineract reports which accounting mapping is missing. */
+  private showError(error: unknown, fallback: string): void {
+    this.accountingMapping = this.missingAccountingMapping(error) ?? '';
+    this.errorMessage = this.accountingMapping
+      ? extract('cashAllocation.errors.accountingMapping')
+      : this.extractErrorMessage(error) || fallback;
+  }
+
+  /** The translation key of the unmapped financial activity, from `error.msg.financialActivityAccount.not.found`. */
+  private missingAccountingMapping(error: unknown): string | undefined {
+    const errors = (
+      error as {
+        error?: { errors?: Array<{ userMessageGlobalisationCode?: string; args?: Array<{ value?: unknown }> }> };
+      }
+    )?.error?.errors;
+    if (!Array.isArray(errors)) return undefined;
+    for (const item of errors) {
+      if (item?.userMessageGlobalisationCode !== 'error.msg.financialActivityAccount.not.found') continue;
+      const activity = Array.isArray(item.args) ? item.args[0]?.value : undefined;
+      const key = ACCOUNTING_MAPPINGS.get(String(activity));
+      if (key) return key;
+    }
+    return undefined;
   }
 
   private extractErrorMessage(error: unknown): string {

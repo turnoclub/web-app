@@ -54,7 +54,7 @@ export class SharesButtonsConfiguration {
           {
             name: 'Redeem Shares',
             icon: 'arrow-left',
-            taskPermissionName: 'WITHDRAW_SAVINGSACCOUNT'
+            taskPermissionName: 'REDEEMSHARES_SHAREACCOUNT'
           }
         ];
         break;
@@ -106,10 +106,6 @@ export class SharesButtonsConfiguration {
           {
             name: 'Reject',
             taskPermissionName: 'REJECT_SHAREACCOUNT'
-          },
-          {
-            name: 'Delete',
-            taskPermissionName: 'DELETE_SHAREACCOUNT'
           }
         ];
         break;

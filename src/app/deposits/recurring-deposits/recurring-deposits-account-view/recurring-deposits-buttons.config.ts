@@ -56,11 +56,6 @@ export class RecurringDepositsButtonsConfiguration {
             name: 'Calculate Interest',
             icon: 'fa fa-calculator',
             taskPermissionName: 'CALCULATEINTEREST_RECURRINGDEPOSITACCOUNT'
-          },
-          {
-            name: 'Undo Activation',
-            icon: 'fa fa-undo',
-            taskPermissionName: 'UNDO_ACTIVATE_RECURRINGDEPOSITACCOUNT'
           }
         ];
         break;
@@ -128,7 +123,8 @@ export class RecurringDepositsButtonsConfiguration {
           {
             name: 'Add Charge',
             icon: 'plus',
-            taskPermissionName: 'POSTINTEREST_RECURRINGDEPOSITACCOUNT'
+            // the charge is saved through the savings charges endpoint
+            taskPermissionName: 'CREATE_SAVINGSACCOUNTCHARGE'
           }
         ];
         break;
@@ -147,7 +143,7 @@ export class RecurringDepositsButtonsConfiguration {
           {
             name: 'Add Charge',
             icon: 'plus',
-            taskPermissionName: 'ADDCHARGE_RECURRINGDEPOSITACCOUNT'
+            taskPermissionName: 'CREATE_SAVINGSACCOUNTCHARGE'
           },
           {
             name: 'Delete',
@@ -161,7 +157,7 @@ export class RecurringDepositsButtonsConfiguration {
           {
             name: 'Add Charge',
             icon: 'plus',
-            taskPermissionName: 'ADDCHARGE_RECURRINGDEPOSITACCOUNT'
+            taskPermissionName: 'CREATE_SAVINGSACCOUNTCHARGE'
           }
         ];
         break;

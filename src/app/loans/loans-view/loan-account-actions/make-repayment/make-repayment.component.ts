@@ -175,12 +175,15 @@ export class MakeRepaymentComponent extends LoanAccountActionsBaseComponent impl
     if (this.loanProductService.isWorkingCapital && this.command === 'repayment') {
       return 'REPAYMENT_WORKINGCAPITALLOAN';
     }
+    if (this.loanProductService.isWorkingCapital && this.command === 'goodwillCredit') {
+      return 'GOODWILLCREDIT_WORKINGCAPITALLOAN';
+    }
     const map: Record<string, string> = {
       repayment: 'REPAYMENT_LOAN',
-      goodwillCredit: 'CREATE_GOODWILL_TRANSACTION',
-      interestPaymentWaiver: 'CREATE_INTERESTPAYMENTWAIVER_TRANSACTION',
-      payoutRefund: 'CREATE_PAYOUT_REFUND',
-      merchantIssuedRefund: 'CREATE_MERCHANT_ISSUED_REFUND',
+      goodwillCredit: 'GOODWILLCREDIT_LOAN',
+      interestPaymentWaiver: 'INTERESTPAYMENTWAIVER_LOAN',
+      payoutRefund: 'PAYOUTREFUND_LOAN',
+      merchantIssuedRefund: 'MERCHANTISSUEDREFUND_LOAN',
       buyDownFee: 'BUYDOWNFEE_LOAN',
       capitalizedIncome: 'CAPITALIZEDINCOME_LOAN'
     };
@@ -212,7 +215,8 @@ export class MakeRepaymentComponent extends LoanAccountActionsBaseComponent impl
       externalId: null,
       paymentTypeId: null,
       note: '',
-      skipInterestRefund: [false]
+      skipInterestRefund: [false],
+      skipFeeRefund: [false]
     });
 
     this.repaymentLoanForm.addControl('transactionAmount', new FormControl(0, []));
@@ -279,6 +283,15 @@ export class MakeRepaymentComponent extends LoanAccountActionsBaseComponent impl
   }
 
   showInterestRefundCheckbox(): boolean {
+    return this.isMerchantIssuedOrPayoutRefund();
+  }
+
+  showFeeRefundCheckbox(): boolean {
+    // Fee refund is a Progressive Loan (advanced allocation) feature only; WC must stay unchanged.
+    return this.loanProductService.isLoanProduct && this.isMerchantIssuedOrPayoutRefund();
+  }
+
+  private isMerchantIssuedOrPayoutRefund(): boolean {
     const code = this.dataObject?.type?.code?.toLowerCase() || '';
     return code.includes('merchantissuedrefund') || code.includes('payoutrefund');
   }
@@ -443,6 +456,10 @@ export class MakeRepaymentComponent extends LoanAccountActionsBaseComponent impl
       payload.interestRefundCalculation = false;
     }
     delete payload.skipInterestRefund;
+    if (repaymentLoanFormData.skipFeeRefund) {
+      payload.feeRefundCalculation = false;
+    }
+    delete payload.skipFeeRefund;
 
     if (this.loanProductService.isWorkingCapital) {
       if (payload['classificationId'] == null) {

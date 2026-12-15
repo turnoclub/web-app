@@ -13,6 +13,7 @@ import { firstValueFrom } from 'rxjs';
 import { describe, expect, it, beforeEach, afterEach } from '@jest/globals';
 
 import { HANDLE_HTTP_ERROR_LOCALLY } from 'app/core/http/error-handler.interceptor';
+import { BYPASS_HTTP_CACHE } from 'app/core/http/cache.interceptor';
 import { BaseTellerService, CashAllocationContext } from './base-teller.service';
 import { CashierClosingRequest, CashOperationRequest } from './cash-management/cash-management.models';
 
@@ -39,8 +40,17 @@ describe('BaseTellerService', () => {
 
   it('uses the authoritative WEB-1253 context, customer, and loan endpoints', async () => {
     const contextPromise = firstValueFrom(service.getCreditPaymentContext());
-    httpMock.expectOne('/v2/base-teller/credit-payments/context').flush({ businessDate: '2026-09-27' });
+    const contextRequest = httpMock.expectOne('/v2/base-teller/credit-payments/context');
+    expect(contextRequest.request.context.get(HANDLE_HTTP_ERROR_LOCALLY)).toBe(false);
+    contextRequest.flush({ businessDate: '2026-09-27' });
     expect((await contextPromise).businessDate).toBe('2026-09-27');
+
+    // The payment screen renders its own recovery state, so it suppresses the duplicate global alert.
+    const localContextPromise = firstValueFrom(service.getCreditPaymentContext({ localErrors: true }));
+    const localContextRequest = httpMock.expectOne('/v2/base-teller/credit-payments/context');
+    expect(localContextRequest.request.context.get(HANDLE_HTTP_ERROR_LOCALLY)).toBe(true);
+    localContextRequest.flush({ businessDate: '2026-09-27' });
+    await localContextPromise;
 
     const customersPromise = firstValueFrom(service.searchCreditPaymentCustomers('Ada'));
     const customersRequest = httpMock.expectOne(
@@ -112,31 +122,14 @@ describe('BaseTellerService', () => {
     expect((await returnPromise).status).toBe('RETURNED');
   });
 
-  it('uses the exact WEB-1254 status endpoints', async () => {
-    const allPromise = firstValueFrom(service.getCatalogUpdates());
-    const allRequest = httpMock.expectOne('/v2/base-teller/catalog-updates');
-    expect(allRequest.request.method).toBe('GET');
-    allRequest.flush([{ category: 'GENERAL', status: 'UPDATE_REQUIRED', needsUpdate: true }]);
-    expect((await allPromise)[0].category).toBe('GENERAL');
-
-    const onePromise = firstValueFrom(service.getCatalogUpdate('ACCOUNTING'));
-    const oneRequest = httpMock.expectOne('/v2/base-teller/catalog-updates/ACCOUNTING');
-    expect(oneRequest.request.method).toBe('GET');
-    oneRequest.flush({ category: 'ACCOUNTING', status: 'CURRENT', needsUpdate: false });
-    expect((await onePromise).status).toBe('CURRENT');
-  });
-
-  it.each([
-    'GENERAL',
-    'ACCOUNTING',
-    'USERS'
-  ] as const)('posts a bodyless WEB-1254 synchronization for %s', async (category) => {
-    const resultPromise = firstValueFrom(service.synchronizeCatalog(category));
-    const request = httpMock.expectOne(`/v2/base-teller/catalog-updates/${category}/sync`);
-    expect(request.request.method).toBe('POST');
-    expect(request.request.body).toBeNull();
-    request.flush({ category, status: 'CURRENT', needsUpdate: false });
-    expect((await resultPromise).category).toBe(category);
+  it('no longer offers the retired WEB-1254 catalog synchronization calls (WEB-1567)', () => {
+    for (const method of [
+      'getCatalogUpdates',
+      'getCatalogUpdate',
+      'synchronizeCatalog'
+    ]) {
+      expect(method in service).toBe(false);
+    }
   });
 
   it('searches customers and savings accounts through the platform search endpoint', async () => {
@@ -390,8 +383,8 @@ describe('BaseTellerService', () => {
     expect(req.request.params.get('cashierId')).toBe('9');
     expect(req.request.params.get('currencyCode')).toBe('USD');
     expect(req.request.params.get('businessDate')).toBe('2026-09-23');
-    req.flush({ cashierId: 9, currencyCode: 'USD', eligibleChecks: [], status: 'OPEN' });
-    expect((await resultPromise).status).toBe('OPEN');
+    req.flush({ cashierId: 9, currencyCode: 'USD', eligibleChecks: [], status: 'OPEN', registerStatus: 'NOT_OPENED' });
+    expect((await resultPromise).registerStatus).toBe('NOT_OPENED');
   });
 
   it('serializes the exact WEB-1232 closing DTO to the closing URL', async () => {
@@ -482,6 +475,8 @@ describe('BaseTellerService', () => {
     expect(contextRequest.request.params.get('officeId')).toBe('1');
     expect(contextRequest.request.params.get('currencyCode')).toBe('CRC');
     expect(contextRequest.request.context.get(HANDLE_HTTP_ERROR_LOCALLY)).toBe(true);
+    // Balances change with every posting: a cached context would show a vault that was already opened as empty.
+    expect(contextRequest.request.context.get(BYPASS_HTTP_CACHE)).toBe(true);
     contextRequest.flush({ businessDate: '2026-09-26', currencies: [], cashiers: [] });
     expect((await contextPromise).businessDate).toBe('2026-09-26');
 
@@ -499,6 +494,7 @@ describe('BaseTellerService', () => {
     expect(previewRequest.request.method).toBe('POST');
     expect(previewRequest.request.body).toEqual(payload);
     expect(previewRequest.request.context.get(HANDLE_HTTP_ERROR_LOCALLY)).toBe(true);
+    expect(previewRequest.request.context.get(BYPASS_HTTP_CACHE)).toBe(false);
     previewRequest.flush({ authoritativeTotal: '100.00' });
     expect((await previewPromise).authoritativeTotal).toBe('100.00');
 
@@ -514,6 +510,7 @@ describe('BaseTellerService', () => {
     const retrieveRequest = httpMock.expectOne('/v2/base-teller/cash-allocations/77');
     expect(retrieveRequest.request.method).toBe('GET');
     expect(retrieveRequest.request.context.get(HANDLE_HTTP_ERROR_LOCALLY)).toBe(true);
+    expect(retrieveRequest.request.context.get(BYPASS_HTTP_CACHE)).toBe(true);
     retrieveRequest.flush({ id: 77, reference: 'CA-77' });
     expect((await retrievePromise).reference).toBe('CA-77');
 
@@ -521,6 +518,8 @@ describe('BaseTellerService', () => {
     const reprintRequest = httpMock.expectOne('/v2/base-teller/cash-allocations/77/receipt');
     expect(reprintRequest.request.method).toBe('GET');
     expect(reprintRequest.request.context.get(HANDLE_HTTP_ERROR_LOCALLY)).toBe(true);
+    // Every reprint is authorized and audited by the backend, so it is never answered from a cache.
+    expect(reprintRequest.request.context.get(BYPASS_HTTP_CACHE)).toBe(true);
     reprintRequest.flush({ id: 77, reference: 'CA-77' });
     expect((await reprintPromise).reference).toBe('CA-77');
   });
@@ -560,5 +559,84 @@ describe('BaseTellerService', () => {
     expect(request.request.params.get('currencyCode')).toBe('JPY');
     request.flush({ errors: [] }, { status, statusText: 'Request failed' });
     await rejected;
+  });
+
+  it('keeps the WEB-1236 catalog read and adds the WEB-1495 registration contract on the same resource', async () => {
+    const catalogPromise = firstValueFrom(service.getServicePaymentServices({ localErrors: true }));
+    const catalogRequest = httpMock.expectOne('/v2/base-teller/service-payments/services');
+    expect(catalogRequest.request.method).toBe('GET');
+    expect(catalogRequest.request.context.get(HANDLE_HTTP_ERROR_LOCALLY)).toBe(true);
+    catalogRequest.flush([]);
+    expect(await catalogPromise).toEqual([]);
+
+    const payload = {
+      code: 'WATER',
+      name: 'Synthetic Water',
+      active: true,
+      currencyCode: 'USD',
+      commissionType: 'PERCENTAGE' as const,
+      commissionValue: '2.5',
+      commissionVatRate: '16',
+      cashGlAccountId: 10,
+      settlementGlAccountId: 20,
+      commissionGlAccountId: 30,
+      vatGlAccountId: 40
+    };
+    const registrationPromise = firstValueFrom(service.registerServicePaymentService(payload));
+    const registration = httpMock.expectOne('/v2/base-teller/service-payments/services');
+    expect(registration.request.method).toBe('POST');
+    expect(registration.request.body).toEqual(payload);
+    expect(registration.request.context.get(HANDLE_HTTP_ERROR_LOCALLY)).toBe(true);
+    registration.flush({ ...payload, id: 9 });
+    expect((await registrationPromise).id).toBe(9);
+  });
+
+  it('lists only postable GL accounts and organization currencies for service registration', async () => {
+    const accountsPromise = firstValueFrom(service.getServicePaymentGlAccounts());
+    const accounts = httpMock.expectOne((request) => request.url === '/glaccounts');
+    expect(accounts.request.params.get('usage')).toBe('1');
+    expect(accounts.request.params.get('manualEntriesAllowed')).toBe('true');
+    expect(accounts.request.params.get('disabled')).toBe('false');
+    accounts.flush([]);
+    expect(await accountsPromise).toEqual([]);
+
+    const currenciesPromise = firstValueFrom(service.getServicePaymentCurrencies());
+    httpMock.expectOne('/currencies').flush({ selectedCurrencyOptions: [{ code: 'USD', decimalPlaces: 2 }] });
+    expect((await currenciesPromise).selectedCurrencyOptions?.[0].decimalPlaces).toBe(2);
+  });
+
+  it('lists, registers and activates catalog denominations through the WEB-1511 contract', async () => {
+    const listPromise = firstValueFrom(service.getDenominationCatalog());
+    const list = httpMock.expectOne('/v2/base-teller/denominations');
+    expect(list.request.method).toBe('GET');
+    expect(list.request.params.keys()).toEqual([]);
+    expect(list.request.context.get(HANDLE_HTTP_ERROR_LOCALLY)).toBe(true);
+    expect(list.request.context.get(BYPASS_HTTP_CACHE)).toBe(true);
+    list.flush([]);
+    expect(await listPromise).toEqual([]);
+
+    const payload = {
+      identifier: 'SYN-B100',
+      currencyCode: 'SYN',
+      value: '100.50',
+      denominationType: 'BANKNOTE' as const,
+      active: false
+    };
+    const registrationPromise = firstValueFrom(service.registerDenomination(payload));
+    const registration = httpMock.expectOne('/v2/base-teller/denominations');
+    expect(registration.request.method).toBe('POST');
+    // The decimal stays a string end to end, so no digit is lost before the backend validates it.
+    expect(registration.request.body).toEqual(payload);
+    expect(registration.request.context.get(HANDLE_HTTP_ERROR_LOCALLY)).toBe(true);
+    registration.flush({ ...payload, id: 41, value: 100.5 });
+    expect((await registrationPromise).id).toBe(41);
+
+    const activationPromise = firstValueFrom(service.activateDenomination(41));
+    const activation = httpMock.expectOne('/v2/base-teller/denominations/41/activate');
+    expect(activation.request.method).toBe('POST');
+    expect(activation.request.body).toBeNull();
+    expect(activation.request.context.get(HANDLE_HTTP_ERROR_LOCALLY)).toBe(true);
+    activation.flush({ ...payload, id: 41, active: true });
+    expect((await activationPromise).active).toBe(true);
   });
 });

@@ -36,8 +36,10 @@ import { ViewChargeComponent } from './clients-view/charges/view-charge/view-cha
 import { ClientPayChargesComponent } from './clients-view/charges/client-pay-charges/client-pay-charges.component';
 import { EditClientComponent } from './edit-client/edit-client.component';
 import { CreateClientComponent } from './create-client/create-client.component';
+import { unsavedChangesGuard } from 'app/shared/unsaved-changes/unsaved-changes.guard';
 
 /** Custom Resolvers */
+import { investmentUnsavedGuard } from '../products/investment-products/investment-access.service';
 import { ClientViewResolver } from './common-resolvers/client-view.resolver';
 import { ClientAccountsResolver } from './common-resolvers/client-accounts.resolver';
 import { ClientAddressResolver } from './common-resolvers/client-address.resolver';
@@ -78,6 +80,7 @@ const routes: Routes = [
           path: 'create',
           data: { title: 'Create Client', breadcrumb: 'Create Client', routeParamBreadcrumb: false },
           component: CreateClientComponent,
+          canDeactivate: [unsavedChangesGuard],
           resolve: {
             clientAddressFieldConfig: ClientAddressFieldConfigurationResolver,
             clientTemplate: ClientTemplateResolver
@@ -261,6 +264,60 @@ const routes: Routes = [
             clientViewData: ClientViewResolver
           },
           children: [
+            ...[
+              'investment-contracting',
+              'investment-contracting/:applicationId'
+            ].map((path) => ({
+              path,
+              canDeactivate: [investmentUnsavedGuard],
+              loadComponent: () =>
+                import('../products/investment-products/investment-contracting/investment-contracting.component').then(
+                  (m) => m.InvestmentContractingComponent
+                ),
+              data: {
+                title: 'Investment.contracting.title',
+                breadcrumb: 'Investment.contracting.title',
+                routeParamBreadcrumb: false
+              }
+            })),
+            {
+              // Portfolio of investment applications verified for this resolved customer (no listing API exists).
+              path: 'investments',
+              loadComponent: () =>
+                import('../products/investment-products/investment-management/investment-portfolio.component').then(
+                  (m) => m.InvestmentPortfolioComponent
+                ),
+              data: {
+                title: 'Investment.management.portfolio.title',
+                breadcrumb: 'Investment.management.portfolio.title',
+                routeParamBreadcrumb: false
+              }
+            },
+            {
+              path: 'investments/:applicationId',
+              loadComponent: () =>
+                import('../products/investment-products/investment-management/investment-account.component').then(
+                  (m) => m.InvestmentAccountComponent
+                ),
+              data: {
+                title: 'Investment.management.account.title',
+                breadcrumb: 'Investment.management.account.title',
+                routeParamBreadcrumb: false
+              }
+            },
+            {
+              // Customer-scoped simulator: the client comes only from this resolved, backend-authorized route.
+              path: 'investment-simulator',
+              loadComponent: () =>
+                import('../products/investment-products/investment-simulator/investment-simulator.component').then(
+                  (m) => m.InvestmentSimulatorComponent
+                ),
+              data: {
+                title: 'Investment.simulator.title',
+                breadcrumb: 'Investment.simulator.title',
+                routeParamBreadcrumb: false
+              }
+            },
             {
               path: 'edit',
               data: { title: 'Edit Client', breadcrumb: 'Edit', routeParamBreadcrumb: false },

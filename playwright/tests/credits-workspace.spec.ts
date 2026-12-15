@@ -18,7 +18,12 @@ let rows: any[];
 let reads: URL[];
 let writes: { path: string; command: string; payload: any }[];
 let failRejection: boolean;
+let makerChecker: boolean;
 let summaryFailure: boolean;
+let httpCacheEnabled: boolean;
+let pageFailures: number;
+let pageDelay: Promise<void> | undefined;
+let stateDelay: Promise<void> | undefined;
 let currencyDelay: Promise<void> | undefined;
 let currencyFailures: number;
 let commandDelay: Promise<void> | undefined;
@@ -32,7 +37,12 @@ test.beforeEach(async ({ page, creditsPermissions }) => {
   reads = [];
   writes = [];
   failRejection = false;
+  makerChecker = false;
   summaryFailure = false;
+  httpCacheEnabled = false;
+  pageFailures = 0;
+  pageDelay = undefined;
+  stateDelay = undefined;
   currencyDelay = undefined;
   currencyFailures = 0;
   commandDelay = undefined;
@@ -52,6 +62,7 @@ test.beforeEach(async ({ page, creditsPermissions }) => {
     clientTypeId: 3,
     status: index < 8 ? pending : index < 47 ? { id: 300, value: 'Active' } : { id: 500, value: 'Rejected' }
   }));
+  await page.clock.setFixedTime(new Date('2026-11-22T10:00:00+05:30'));
   await page.addInitScript((permissions) => {
     sessionStorage.setItem(
       'mifosXCredentials',
@@ -72,7 +83,10 @@ test.beforeEach(async ({ page, creditsPermissions }) => {
     localStorage.setItem('mifosXServerDate', '2026-11-22');
   }, creditsPermissions);
   await page.route('**/assets/env.js', (route) =>
-    route.fulfill({ contentType: 'application/javascript', body: 'window.env = { productionModeEnableRBAC: true };' })
+    route.fulfill({
+      contentType: 'application/javascript',
+      body: `window.env = { productionModeEnableRBAC: true, httpCacheEnabled: ${httpCacheEnabled} };`
+    })
   );
   await page.route('**/fineract-provider/**', async (route) => {
     const request = route.request();
@@ -84,16 +98,70 @@ test.beforeEach(async ({ page, creditsPermissions }) => {
         await route.fulfill({ status: 503, json: { errors: [] } });
         return;
       }
+      if (url.searchParams.get('limit') !== '1') {
+        if (pageDelay) await pageDelay;
+        if (pageFailures > 0) {
+          pageFailures--;
+          await route.fulfill({ status: 503, json: { errors: [] } });
+          return;
+        }
+      }
       let filtered = rows.filter(
         (row) => !url.searchParams.get('status') || String(row.status.id) === url.searchParams.get('status')
       );
-      if (url.searchParams.get('productId') === '20') filtered = [];
+      if (url.searchParams.has('submittedFrom'))
+        filtered = filtered.filter((row) => row.submittedOnDate >= url.searchParams.get('submittedFrom')!);
+      if (url.searchParams.has('submittedTo'))
+        filtered = filtered.filter((row) => row.submittedOnDate <= url.searchParams.get('submittedTo')!);
+      if (url.searchParams.has('clientTypeId'))
+        filtered = filtered.filter((row) => String(row.clientTypeId) === url.searchParams.get('clientTypeId'));
+      for (const field of [
+        'productId',
+        'currencyCode',
+        'stateProvinceId',
+        'municipality'
+      ]) {
+        if (url.searchParams.has(field))
+          filtered = filtered.filter((row) => String(row[field]) === url.searchParams.get(field));
+      }
       if (url.searchParams.has('clientId'))
         filtered = filtered.filter((row) => String(row.clientId) === url.searchParams.get('clientId'));
       const offset = Number(url.searchParams.get('offset') || 0);
       const limit = Number(url.searchParams.get('limit') || 25);
       await route.fulfill({
         json: { totalFilteredRecords: filtered.length, pageItems: filtered.slice(offset, offset + limit) }
+      });
+      return;
+    }
+    const loanRead = /\/(loans|working-capital-loans)\/(\d+)(\/template)?$/.exec(path);
+    if (request.method() === 'GET' && loanRead) {
+      const row = rows.find((item) => item.loanId === Number(loanRead[2]));
+      await route.fulfill({
+        json: loanRead[3]
+          ? { approvalAmount: row.amount, expectedDisbursementDate: [
+                2026,
+                11,
+                30
+              ] }
+          : {
+              id: row.loanId,
+              accountNo: row.accountNo,
+              clientName: row.clientName,
+              loanProductName: row.productName,
+              transactions: [],
+              principal: row.amount,
+              loanProductId: row.productId,
+              clientId: row.clientId,
+              currency: { code: row.currencyCode, decimalPlaces: 2 },
+              status: { ...row.status, pendingApproval: row.status.id === 100 },
+              timeline: { submittedOnDate: row.submittedOnDate, expectedDisbursementDate: [
+                  2026,
+                  11,
+                  30
+                ] },
+              loanType: { id: 1 },
+              multiDisburseLoan: false
+            }
       });
       return;
     }
@@ -104,6 +172,10 @@ test.beforeEach(async ({ page, creditsPermissions }) => {
       if (commandDelay) await commandDelay;
       if (failRejection && id === 2) {
         await route.fulfill({ status: 400, json: { errors: [] } });
+        return;
+      }
+      if (makerChecker) {
+        await route.fulfill({ json: { commandId: 777, resourceId: id, rollbackTransaction: true } });
         return;
       }
       rows.find((row) => row.loanId === id).status = {
@@ -123,12 +195,20 @@ test.beforeEach(async ({ page, creditsPermissions }) => {
       return;
     }
     if (path.endsWith('/clients/template')) data = { clientTypeOptions: [{ id: 3, name: 'Business' }] };
-    else if (path.endsWith('/client/addresses/template'))
+    else if (path.endsWith('/client/addresses/template')) {
+      if (stateDelay) await stateDelay;
       data = { stateProvinceIdOptions: [{ id: 7, name: 'Synthetic state' }] };
+    } else if (path.endsWith('/loanproducts'))
+      data = [
+        { id: 10, name: 'Standard Loan' },
+        { id: 20, name: 'Other Loan' },
+        { id: 30, name: 'Closed Standard Loan' }
+      ];
     else if (path.endsWith('/loanproducts/basic-details'))
       data = [
         { id: 10, name: 'Standard Loan', productType: 'loan' },
-        { id: 20, name: 'Other Loan', productType: 'loan' }
+        { id: 20, name: 'Other Loan', productType: 'loan' },
+        { id: 30, name: 'Unrelated Working Capital Loan', productType: 'working-capital' }
       ];
     else if (path.endsWith('/currencies')) {
       if (currencyDelay) await currencyDelay;
@@ -162,7 +242,7 @@ test.beforeEach(async ({ page, creditsPermissions }) => {
 });
 
 async function open(page: Page) {
-  await page.goto('/#/checker-inbox-and-tasks/credit');
+  await page.goto('/#/checker-inbox-and-tasks/requests');
   await expect(page.locator('mifosx-credit-applications tbody tr')).toHaveCount(25);
 }
 async function selectFirst(page: Page) {
@@ -179,12 +259,12 @@ for (const width of [
   test(`renders the blue workspace without page overflow at ${width}px`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 1200 });
     await open(page);
-    await expect(page.locator('.summary-card')).toHaveCount(4);
+    await expect(page.locator('.summary-card')).toHaveCount(5);
     await expect(page.locator('.summary-card').first()).toContainText('52');
     await expect(page.locator('.visible-range')).toContainText('1–25 of 52');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     if (width <= 960) await page.locator('.queue-toggle').click();
-    await expect(page.locator('nav a[aria-current="page"]')).toContainText('Credit');
+    await expect(page.locator('nav a[aria-current="page"]')).toContainText('Requests');
     await page.screenshot({ path: info.outputPath(`after-${width}.png`), fullPage: true });
     if (width <= 960) await page.locator('.queue-toggle').click();
     await selectFirst(page);
@@ -203,9 +283,13 @@ for (const width of [
   });
 }
 
-test('filters by status, product, dates, currency-aware amounts and location using supported parameters', async ({
-  page
-}) => {
+test('combines all six Requests filters using supported parameters', async ({ page }) => {
+  rows[8].stateProvinceId = 8;
+  rows[9].municipality = 'Another town';
+  rows[10].currencyCode = 'JPY';
+  rows[11].submittedOnDate = '2026-11-01';
+  rows[12].submittedOnDate = '2026-11-22';
+  rows[13].submittedOnDate = '2026-10-31';
   await open(page);
   await page.locator('.summary-card').filter({ hasText: 'Active' }).click();
   await expect(page.locator('tbody tr')).toHaveCount(25);
@@ -217,6 +301,8 @@ test('filters by status, product, dates, currency-aware amounts and location usi
         ?.searchParams.get('status')
     )
     .toBe('300');
+  await page.getByRole('combobox', { name: 'Customer Type', exact: true }).click();
+  await page.getByRole('option', { name: 'Business', exact: true }).click();
   await page.locator('form').getByRole('button', { name: 'Submitted Date', exact: true }).click();
   await page.locator('input[formcontrolname="submittedFrom"]').fill('01 November 2026');
   await page.locator('input[formcontrolname="submittedTo"]').fill('22 November 2026');
@@ -229,10 +315,10 @@ test('filters by status, product, dates, currency-aware amounts and location usi
   await page.getByRole('combobox', { name: 'Currency', exact: true }).click();
   await page.getByRole('option', { name: 'USD — US Dollar' }).click();
   await page.getByRole('button', { name: 'Apply', exact: true }).click();
-  await page.getByRole('button', { name: 'State / Municipality', exact: true }).click();
+  await page.getByRole('button', { name: 'Location', exact: true }).click();
   await page.getByRole('combobox', { name: 'State', exact: true }).click();
   await page.getByRole('option', { name: 'Synthetic state' }).click();
-  await page.locator('input[formcontrolname="municipality"]').fill('Synthetic town');
+  await page.locator('input[formcontrolname="municipality"]').fill('  Synthetic town  ');
   await page.getByRole('button', { name: 'Apply', exact: true }).click();
   await page.getByRole('combobox', { name: 'Product', exact: true }).click();
   await page.getByRole('option', { name: 'Standard Loan', exact: true }).click();
@@ -245,6 +331,7 @@ test('filters by status, product, dates, currency-aware amounts and location usi
     )
     .toBe('10');
   const params = Object.fromEntries(reads.filter((u) => u.searchParams.get('limit') === '25').at(-1)!.searchParams);
+  expect(params.clientTypeId).toBe('3');
   expect(params).toMatchObject({
     status: '300',
     submittedFrom: '2026-11-01',
@@ -259,7 +346,17 @@ test('filters by status, product, dates, currency-aware amounts and location usi
   });
   expect(params).not.toHaveProperty('query');
   expect(params).not.toHaveProperty('productIds');
-  await page.getByRole('button', { name: 'Clear', exact: true }).click();
+  await expect(page.locator('.visible-range')).toContainText('1–25 of 35');
+  const accounts = page.locator('tbody .account-link');
+  for (const account of [
+    '000000009',
+    '000000010',
+    '000000011',
+    '000000014'
+  ]) await expect(accounts.filter({ hasText: account })).toHaveCount(0);
+  await expect(accounts.filter({ hasText: '000000012' })).toBeVisible();
+  await expect(accounts.filter({ hasText: '000000013' })).toBeVisible();
+  await page.getByRole('button', { name: 'Reset', exact: true }).click();
   await expect(page.locator('.visible-range')).toContainText('1–25 of 52');
   await expect
     .poll(() =>
@@ -269,6 +366,114 @@ test('filters by status, product, dates, currency-aware amounts and location usi
         ?.searchParams.has('status')
     )
     .toBe(false);
+  await page.getByRole('combobox', { name: 'Product', exact: true }).click();
+  await page.getByRole('option', { name: 'Other Loan', exact: true }).click();
+  await expect(page.getByText('No credit applications found.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Next page', exact: true })).toBeDisabled();
+});
+
+test('opens Requests from the mobile task panel, refreshes, and consults the selected loan', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 950 });
+  await page.goto('/#/checker-inbox-and-tasks/checker-inbox');
+  await expect(page.locator('mifosx-checker-inbox')).toBeVisible();
+
+  const toggle = page.locator('.queue-toggle');
+  await toggle.focus();
+  await toggle.press('Enter');
+  const requestsLink = page
+    .getByRole('navigation', { name: 'Pending Tasks' })
+    .getByRole('link', { name: /^Requests\b/ });
+  await requestsLink.focus();
+  await requestsLink.press('Enter');
+  await expect(page).toHaveURL(/\/checker-inbox-and-tasks\/requests$/);
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+
+  await page.reload();
+  await expect(page.locator('tbody tr')).toHaveCount(25);
+  await toggle.click();
+  await expect(requestsLink).toHaveAttribute('aria-current', 'page');
+  await expect(requestsLink.locator('.queue-count')).toHaveText('52');
+  await toggle.click();
+
+  const detailsRead = page.waitForRequest(
+    (request) => request.method() === 'GET' && new URL(request.url()).pathname.endsWith('/v1/loans/1')
+  );
+  await page.getByRole('button', { name: '000000001', exact: true }).press('Enter');
+  expect(new URL((await detailsRead).url()).searchParams.get('associations')).toBe('all');
+  await expect(page).toHaveURL(/\/loans\/1\/general$/);
+  const loan = page.locator('mifosx-loans-view');
+  await expect(loan).toContainText('000000001');
+  await expect(loan).toContainText('Synthetic Pending Client 0');
+  expect(writes).toHaveLength(0);
+});
+
+test('loads a delayed state catalog into the open Location dialog', async ({ page }) => {
+  let releaseStates!: () => void;
+  stateDelay = new Promise<void>((resolve) => (releaseStates = resolve));
+  await open(page);
+  await page.getByRole('button', { name: 'Location', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  const states = dialog.getByRole('combobox', { name: 'State', exact: true });
+  await states.click();
+  await expect(page.getByRole('option', { name: 'All', exact: true })).toBeVisible();
+  releaseStates();
+  await page.getByRole('option', { name: 'Synthetic state', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect
+    .poll(() =>
+      reads
+        .filter((url) => url.searchParams.get('limit') === '25')
+        .at(-1)
+        ?.searchParams.get('stateProvinceId')
+    )
+    .toBe('7');
+});
+
+test('keeps the historical standard product when a working-capital product has the same ID', async ({ page }) => {
+  rows[0].productId = 30;
+  rows[0].productName = 'Closed Standard Loan';
+  const catalogRead = page.waitForRequest((request) => new URL(request.url()).pathname.endsWith('/v1/loanproducts'));
+  await open(page);
+  expect(new URL((await catalogRead).url()).searchParams.get('fields')).toBe('id,name');
+  await page.getByRole('combobox', { name: 'Product', exact: true }).click();
+  await expect(page.getByRole('option', { name: 'Unrelated Working Capital Loan' })).toHaveCount(0);
+  await page.getByRole('option', { name: 'Closed Standard Loan', exact: true }).click();
+  await expect(page.locator('.visible-range')).toContainText('1–1 of 1');
+  await expect(page.locator('tbody tr')).toHaveCount(1);
+  await expect(page.locator('tbody tr')).toContainText('Closed Standard Loan');
+  expect(
+    reads
+      .filter((url) => url.searchParams.get('limit') === '25')
+      .at(-1)
+      ?.searchParams.get('productId')
+  ).toBe('30');
+});
+
+test('clears the previous page while filtering and retries a failed request with the same scope', async ({ page }) => {
+  await open(page);
+  let releasePage!: () => void;
+  pageDelay = new Promise<void>((resolve) => (releasePage = resolve));
+  pageFailures = 1;
+  const filteredRead = page.waitForRequest((request) => {
+    const params = new URL(request.url()).searchParams;
+    return params.get('limit') === '25' && params.get('productId') === '20';
+  });
+  await page.getByRole('combobox', { name: 'Product', exact: true }).click();
+  await page.getByRole('option', { name: 'Other Loan', exact: true }).click();
+  await filteredRead;
+  await expect(page.getByText('Loading credit applications', { exact: false })).toBeVisible();
+  await expect(page.locator('tbody tr')).toHaveCount(0);
+  await expect(page.locator('.visible-range')).toBeEmpty();
+  releasePage();
+
+  const error = page.getByRole('alert').filter({ hasText: 'Unable to load credit applications' });
+  await expect(error).toBeVisible();
+  await expect(page.getByText('No credit applications found', { exact: false })).toHaveCount(0);
+  await error.getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect(page.getByText('No credit applications found', { exact: false })).toBeVisible();
+  await expect(error).toHaveCount(0);
+  const tableReads = reads.filter((url) => url.searchParams.get('limit') === '25');
+  expect(tableReads.at(-1)?.search).toBe(tableReads.at(-2)?.search);
 });
 
 test('clears hidden financial selections on paging and preserves the server sort', async ({ page }) => {
@@ -291,8 +496,15 @@ test('clears hidden financial selections on paging and preserves the server sort
   expect(writes).toHaveLength(0);
 });
 
-test('requires confirmation and uses standard approval command with business date', async ({ page }) => {
+test('requires confirmation, approves with the business date, and refreshes with HTTP caching enabled', async ({
+  page
+}) => {
+  httpCacheEnabled = true;
   await open(page);
+  const queueCount = page.locator('nav a[aria-current="page"] .queue-count');
+  await expect(queueCount).toHaveText('52');
+  await page.getByRole('combobox', { name: 'Product', exact: true }).click();
+  await page.getByRole('option', { name: 'Standard Loan', exact: true }).click();
   await selectFirst(page);
   await page.getByRole('button', { name: 'Approve', exact: true }).click();
   await expect(page.getByRole('dialog')).toContainText('000000001');
@@ -307,8 +519,10 @@ test('requires confirmation and uses standard approval command with business dat
     dateFormat: 'dd MMMM yyyy',
     locale: 'en'
   });
+  expect(writes[0].payload).not.toHaveProperty('approvedLoanAmount');
   await expect(page.locator('tbody tr').first()).toContainText('Approved');
   await expect(page.locator('.mass-actions')).toHaveCount(0);
+  await expect(queueCount).toHaveText('52');
 });
 
 test('reports partial rejection results from synthetic backend responses', async ({ page }) => {
@@ -424,6 +638,9 @@ for (const role of [
       await expect(page.locator('tbody tr')).toHaveCount(25);
       if (role === 'READ_LOAN') {
         await expect(page.getByRole('checkbox', { name: 'Select application 000000001', exact: true })).toBeDisabled();
+        await page.getByRole('button', { name: 'Application actions', exact: true }).first().click();
+        await expect(page.getByRole('menuitem', { name: 'View', exact: true })).toBeVisible();
+        await expect(page.getByRole('menuitem', { name: 'Client Details' })).toHaveCount(0);
       } else {
         await selectFirst(page);
         if (role === 'APPROVE_LOAN')
@@ -487,7 +704,7 @@ test('keeps all ten existing queue deep links usable', async ({ page }) => {
     await expect(page.locator(selector)).toBeVisible();
     await expect(page.locator('nav a[aria-current="page"]')).toHaveAttribute(
       'href',
-      '#/checker-inbox-and-tasks/' + queue
+      '#/checker-inbox-and-tasks/' + (queue === 'credit' ? 'requests' : queue)
     );
   }
   expect(errors).toEqual([]);
@@ -538,7 +755,7 @@ test('Enter in page search does not submit server filters', async ({ page }) => 
 });
 
 test('an open Amount dialog receives currencies after a delayed load', async ({ page }) => {
-  let release: () => void;
+  let release!: () => void;
   currencyDelay = new Promise<void>((resolve) => (release = resolve));
   await open(page);
   await page.locator('form').getByRole('button', { name: 'Amount', exact: true }).click();
@@ -594,12 +811,12 @@ for (const action of [
   'reject'
 ]) {
   test(`blocks navigation until every confirmed ${action} command completes`, async ({ page }) => {
-    let release: () => void;
+    let release!: () => void;
     commandDelay = new Promise<void>((resolve) => (release = resolve));
     // Establish a real history entry for the attempted navigation.
-    await page.goto('/#/checker-inbox-and-tasks/requests');
+    await page.goto('/#/checker-inbox-and-tasks/mass-rejection');
     await expect(page.locator('tbody tr')).toHaveCount(10);
-    await page.locator('nav a[href$="/credit"]').click();
+    await page.locator('nav a[href$="/requests"]').click();
     await expect(page.locator('tbody tr')).toHaveCount(25);
     for (const id of [
       1,
@@ -624,32 +841,221 @@ for (const action of [
       );
     });
     await page.goBack();
-    // Back changes the URL to Requests first. Returning to Credit then proves
+    // Back changes the URL to Mass Rejection first. Returning to Requests then proves
     // the guard has canceled that navigation, rather than observing the old URL.
     await expect
       .poll(() => page.evaluate(() => (window as Window & { creditsAttemptedHash?: string }).creditsAttemptedHash))
-      .toBe('#/checker-inbox-and-tasks/requests');
-    await expect(page).toHaveURL(/\/credit$/);
+      .toBe('#/checker-inbox-and-tasks/mass-rejection');
+    await expect(page).toHaveURL(/\/requests$/);
     expect(writes).toHaveLength(3);
     release();
     await expect(page.locator('.batch-outcomes li')).toHaveCount(4);
     expect(writes).toHaveLength(4);
     expect(writes.every((write) => write.command === action)).toBe(true);
-    await page.locator('nav a[href$="/requests"]').click();
-    await expect(page).toHaveURL(/\/requests$/);
+    await page.locator('nav a[href$="/mass-rejection"]').click();
+    await expect(page).toHaveURL(/\/mass-rejection$/);
   });
 }
 
 test('navigation before confirmation cancels without issuing a rejection', async ({ page }) => {
-  await page.goto('/#/checker-inbox-and-tasks/requests');
+  await page.goto('/#/checker-inbox-and-tasks/mass-rejection');
   await expect(page.locator('tbody tr')).toHaveCount(10);
-  await page.locator('nav a[href$="/credit"]').click();
+  await page.locator('nav a[href$="/requests"]').click();
   await expect(page.locator('tbody tr')).toHaveCount(25);
   await selectFirst(page);
   await page.getByRole('button', { name: 'Reject Selected', exact: true }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.goBack();
-  await expect(page).toHaveURL(/\/requests$/);
+  await expect(page).toHaveURL(/\/mass-rejection$/);
   await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(writes).toHaveLength(0);
+});
+
+test('Requests shows five authoritative stages, overdue business-date boundaries and currency totals', async ({
+  page
+}) => {
+  rows[0].submittedOnDate = '2026-11-11';
+  rows[1].submittedOnDate = '2026-11-12';
+  rows[2].status = { id: 200, value: 'Approved' };
+  rows[0].clientTypeId = null;
+  rows[0].stateProvinceId = null;
+  rows[0].municipality = null;
+  await open(page);
+  await expect(page.locator('.summary-card')).toHaveCount(5);
+  await expect(page.locator('.summary-card').nth(1)).toContainText('1 waiting over 10 days');
+  await expect(page.locator('.summary-card').nth(2)).toContainText('Approved');
+  await expect(page.locator('tbody tr').first()).toContainText('Type not set');
+  await expect(page.locator('tbody tr').first()).toContainText('No location');
+  await expect(page.locator('tbody tr').first().locator('.relative-date')).toHaveClass(/overdue/);
+  await expect(page.locator('tbody tr').nth(1).locator('.relative-date')).not.toHaveClass(/overdue/);
+  await expect(page.getByRole('checkbox', { name: 'Select application 000000003', exact: true })).toBeDisabled();
+  await selectFirst(page);
+  await page.getByRole('checkbox', { name: 'Select application 000000002', exact: true }).check();
+  await expect(page.locator('.mass-actions')).toContainText('24,691.00 USD');
+  await page.locator('.summary-card').nth(2).click();
+  await expect(page.locator('tbody tr')).toHaveCount(1);
+  await expect(page.locator('.mass-actions')).toHaveCount(0);
+  await expect(page.locator('.summary-card').nth(2)).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('button', { name: 'Reset', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Customer Type', exact: true }).click();
+  await page.getByRole('option', { name: 'Business', exact: true }).click();
+  await expect(page.locator('.visible-range')).toContainText('of 51');
+});
+
+test('legacy Credit links redirect to the canonical workspace while Mass Rejection stays separate', async ({
+  page
+}) => {
+  await page.goto('/#/checker-inbox-and-tasks/credit');
+  await expect(page).toHaveURL(/\/requests$/);
+  await expect(page.locator('nav a[href$="/credit"]')).toHaveCount(0);
+  await expect(page.locator('.summary-card')).toHaveCount(5);
+  await expect(page.locator('tbody tr')).toHaveCount(25);
+  await page.goto('/#/checker-inbox-and-tasks/mass-rejection');
+  await expect(page.locator('.summary-card')).toHaveCount(0);
+  await expect(page.locator('.rejection-panel')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Advanced Search', exact: true })).toHaveCount(0);
+  await expect(page.locator('tbody tr')).toHaveCount(10);
+});
+
+test('opens Requests from Pending Prospects and restores the filters after visiting Client Details', async ({
+  page
+}) => {
+  rows[0].clientTypeId = null;
+  const application = rows[1];
+  await page.route(/\/v2\/prospects\?/, (route) =>
+    route.fulfill({
+      json: {
+        totalFilteredRecords: 1,
+        pageItems: [
+          {
+            prospectId: 1,
+            displayName: application.clientName,
+            registrationStatus: 'IN_PROGRESS',
+            clientId: application.clientId
+          }
+        ]
+      }
+    })
+  );
+  await page.route(/\/v1\/loans\/2\?/, (route) =>
+    route.fulfill({
+      json: {
+        id: application.loanId,
+        accountNo: application.accountNo,
+        clientId: application.clientId,
+        clientName: application.clientName,
+        loanProductName: application.productName,
+        status: { ...pending, pendingApproval: true },
+        currency: { code: 'USD', decimalPlaces: 2 },
+        timeline: { submittedOnDate: [
+            2026,
+            11,
+            18
+          ] },
+        transactions: []
+      }
+    })
+  );
+  await page.route(/\/v1\/clients\/101(?:\?|$)/, (route) =>
+    route.fulfill({
+      json: {
+        id: 101,
+        accountNo: '000101',
+        displayName: application.clientName,
+        officeId: 1,
+        status: { id: 300, value: 'Active' }
+      }
+    })
+  );
+  await page.setViewportSize({ width: 390, height: 950 });
+  await page.goto('/#/checker-inbox-and-tasks/pending-prospects');
+  await expect(page.locator('mifosx-pending-prospects tbody')).toContainText(application.clientName);
+  expect(reads).toHaveLength(0);
+  const toggle = page.getByRole('button', { name: 'Pending Tasks', exact: true });
+  await toggle.press('Enter');
+  const requests = page.getByRole('navigation', { name: 'Pending Tasks' }).getByRole('link', { name: /^Requests\b/ });
+  await requests.press('Enter');
+  await expect(page).toHaveURL(/\/requests$/);
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.locator('.visible-range')).toHaveText('1–25 of 52 applications');
+
+  await page.getByRole('combobox', { name: 'Customer Type', exact: true }).click();
+  await page.getByRole('option', { name: 'Business', exact: true }).click();
+  await expect(page.locator('.visible-range')).toHaveText('1–25 of 51 applications');
+  await page.getByRole('button', { name: application.accountNo, exact: true }).press('Enter');
+  await expect(page).toHaveURL(/\/loans\/2\/general$/);
+  await expect(page.locator('mifosx-loans-view')).toContainText(application.accountNo);
+  await page.goBack();
+  await expect(page.locator('.visible-range')).toHaveText('1–25 of 51 applications');
+  const row = page.locator('tbody tr').first();
+  await expect(row).toContainText(application.accountNo);
+  await row.getByRole('button', { name: 'Application actions', exact: true }).click();
+  const clientLink = page.getByRole('menuitem', { name: 'Client Details' });
+  await expect(clientLink).toHaveAttribute('href', '#/clients/101/general');
+  await clientLink.click();
+  await expect(page).toHaveURL(/\/clients\/101\/general$/);
+  await expect(page.getByRole('img', { name: application.clientName, exact: true })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/requests$/);
+  await expect(page.locator('.visible-range')).toHaveText('1–25 of 51 applications');
+  await page.reload();
+  await expect(page.locator('.visible-range')).toHaveText('1–25 of 51 applications');
+  await expect(page.getByRole('combobox', { name: 'Customer Type', exact: true })).toContainText('Business');
+  await toggle.click();
+  await expect(requests).toHaveAttribute('aria-current', 'page');
+  await expect(requests.locator('.queue-count')).toHaveText('52');
+  await toggle.click();
+  await page.getByRole('button', { name: 'Reset', exact: true }).click();
+  await page.reload();
+  await expect(page.locator('.visible-range')).toHaveText('1–25 of 52 applications');
+  expect(writes).toHaveLength(0);
+});
+
+for (const operation of [
+  'approve',
+  'reject'
+]) {
+  test(`shows the verified maker-checker response as queued for ${operation}`, async ({ page }) => {
+    makerChecker = true;
+    await open(page);
+    await selectFirst(page);
+    await page
+      .getByRole('button', { name: operation === 'approve' ? 'Approve' : 'Reject Selected', exact: true })
+      .click();
+    await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+    await expect(page.locator('.batch-outcomes')).toContainText('Queued for checker approval');
+    await expect(page.locator('.batch-outcomes')).not.toContainText('Uncertain');
+    await expect(page.locator('tbody tr').first()).toContainText('Pending approval');
+    await expect(page.locator('div.alert.error')).toHaveCount(0);
+    expect(writes).toHaveLength(1);
+  });
+}
+
+test('explains a locally refused approval without issuing a command', async ({ page }) => {
+  await page.route('**/loans/1', async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    await route.fulfill({
+      json: {
+        id: 1,
+        accountNo: rows[0].accountNo,
+        clientId: rows[0].clientId,
+        loanProductId: rows[0].productId,
+        principal: rows[0].amount,
+        currency: { code: rows[0].currencyCode, decimalPlaces: 2 },
+        loanType: { id: 1 },
+        status: { id: 100, pendingApproval: true },
+        timeline: { submittedOnDate: rows[0].submittedOnDate },
+        multiDisburseLoan: true
+      }
+    });
+  });
+  await open(page);
+  await expect(page.locator('.summary-card').nth(2)).toContainText('Ready to disburse');
+  await expect(page.locator('.summary-card').nth(2)).toContainText('Subject to account checks');
+  await selectFirst(page);
+  await page.getByRole('button', { name: 'Approve', exact: true }).click();
+  await page.getByRole('button', { name: 'Confirm', exact: true }).click();
+  await expect(page.locator('.batch-outcomes')).toContainText('Not submitted');
+  await expect(page.locator('.batch-outcomes')).toContainText('Multi-disbursement loan. Use individual approval.');
   expect(writes).toHaveLength(0);
 });

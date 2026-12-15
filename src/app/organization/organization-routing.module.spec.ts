@@ -16,6 +16,14 @@ import { RouterModule, ROUTES, Route } from '@angular/router';
 import { OrganizationRoutingModule } from './organization-routing.module';
 import { CashDrawerPickupComponent } from './base-teller/cash-drawer-pickup/cash-drawer-pickup.component';
 import { cashDrawerPickupGuard } from './base-teller/cash-drawer-pickup/cash-drawer-pickup.guard';
+import { denominationCatalogGuard } from './base-teller/denomination-catalog/denomination-catalog.guard';
+
+function flatten(routes: Route[]): Route[] {
+  return routes.flatMap((route) => [
+    route,
+    ...flatten(route.children ?? [])
+  ]);
+}
 
 describe('Organization pickup routing', () => {
   it('registers the guarded Base Teller pickup screen in the actual organization routes', () => {
@@ -23,12 +31,6 @@ describe('Organization pickup routing', () => {
         RouterModule.forRoot([]),
         OrganizationRoutingModule
       ] });
-    function flatten(routes: Route[]): Route[] {
-      return routes.flatMap((route) => [
-        route,
-        ...flatten(route.children ?? [])
-      ]);
-    }
     const routes = flatten(TestBed.inject(ROUTES).flat());
     const transfer = routes.find((route) => route.path === 'base-teller/cash-transfers-between-tellers');
     expect(transfer?.component).toBe(CashTransfersBetweenTellersComponent);
@@ -40,5 +42,42 @@ describe('Organization pickup routing', () => {
     expect(pickup?.component).toBe(CashDrawerPickupComponent);
     expect(pickup?.canActivate).toContain(cashDrawerPickupGuard);
     expect(pickup?.data).toEqual({ title: 'cashPickup.title', breadcrumb: 'cashPickup.title' });
+  });
+
+  it('no longer routes the retired Catalog Updates URL, so it falls through to the not-found page (WEB-1567)', () => {
+    TestBed.configureTestingModule({ imports: [
+        RouterModule.forRoot([]),
+        OrganizationRoutingModule
+      ] });
+    const routes = flatten(TestBed.inject(ROUTES).flat());
+
+    expect(routes.filter((route) => route.path?.includes('catalog-updates'))).toEqual([]);
+    expect(routes.filter((route) => String(route.redirectTo ?? '').includes('specials'))).toEqual([]);
+  });
+
+  it('keeps the guarded Denomination Catalog route, which is not part of the retired Catalog Updates', () => {
+    TestBed.configureTestingModule({ imports: [
+        RouterModule.forRoot([]),
+        OrganizationRoutingModule
+      ] });
+    const routes = flatten(TestBed.inject(ROUTES).flat());
+    const catalog = routes.find((route) => route.path === 'base-teller/denomination-catalog');
+
+    expect(catalog?.canActivate).toContain(denominationCatalogGuard);
+    expect(catalog?.loadComponent).toBeDefined();
+  });
+
+  it('uses the labels.heading translation key for Savings Account Opening title and breadcrumb', () => {
+    TestBed.configureTestingModule({ imports: [
+        RouterModule.forRoot([]),
+        OrganizationRoutingModule
+      ] });
+    const routes = flatten(TestBed.inject(ROUTES).flat());
+    const openings = routes.find((route) => route.path === 'base-teller/savings-account-openings');
+
+    expect(openings?.data).toEqual({
+      title: 'labels.heading.Savings Account Opening',
+      breadcrumb: 'labels.heading.Savings Account Opening'
+    });
   });
 });

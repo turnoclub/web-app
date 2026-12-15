@@ -36,6 +36,7 @@
   window['env']['defaultFormatDatetime'] = '$MIFOS_DEFAULT_FORMAT_DATETIME';
 
   window['env']['preloadClients'] = '$MIFOS_PRELOAD_CLIENTS';
+  window['env']['preloadLoans'] = '$MIFOS_PRELOAD_LOANS';
 
   // Char delimiter to Export CSV options: ',' ';' '|' ' '
   window['env']['defaultCharDelimiter'] = '$MIFOS_DEFAULT_CHAR_DELIMITER';
@@ -129,6 +130,12 @@
   // Base URL of the Copilot gateway, which holds the LLM key server-side and runs banking
   // tools as the logged-in officer. Leave unset to use the built-in mock responses.
   window['env']['copilotMcpBaseUrl'] = '$MIFOS_COPILOT_MCP_BASE_URL';
+  // Fineract datatable the gateway files each Copilot turn in, shown in Audit Trails.
+  // Must match the gateway's COPILOT_HISTORY_DATATABLE.
+  window['env']['copilotHistoryDatatable'] = '$MIFOS_COPILOT_HISTORY_DATATABLE';
+
+  // Optional enrollment evidence consultation; requires the savings plugin (off by default).
+  window['env']['enableEnrollmentPipeline'] = '$MIFOS_ENABLE_ENROLLMENT_PIPELINE';
 
   // Tenant Management administration UI
   // Set MIFOS_ENABLE_TENANT_MANAGEMENT=true where the Fineract tenant management plugin is
@@ -152,6 +159,8 @@
 
   // Client Address Location (latitude, longitude, and map)
   window['env']['enableClientAddressLocation'] = '$MIFOS_ENABLE_CLIENT_ADDRESS_LOCATION';
+
+  window['env']['enableNpaAccounting'] = '$MIFOS_ENABLE_NPA_ACCOUNTING';
 
   // OIDC Plugin Environment variables
   window['env']['oidcServerEnabled'] = '$FINERACT_PLUGIN_OIDC_ENABLED';
