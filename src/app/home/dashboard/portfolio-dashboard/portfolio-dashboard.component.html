@@ -1,0 +1,224 @@
+<!--
+  Copyright since 2025 Mifos Initiative
+
+  This Source Code Form is subject to the terms of the Mozilla Public
+  License, v. 2.0. If a copy of the MPL was not distributed with this
+  file, You can obtain one at http://mozilla.org/MPL/2.0/.
+-->
+
+<section class="portfolio" [attr.aria-busy]="loading" [attr.aria-label]="'portfolioDashboard.title' | translate">
+  <header class="portfolio-header">
+    <div>
+      <h1>{{ 'portfolioDashboard.title' | translate }}</h1>
+      @if (data?.summary?.asOfDate) {
+        <p class="muted">{{ 'portfolioDashboard.asOf' | translate: { date: data?.summary?.asOfDate } }}</p>
+      }
+    </div>
+    <div class="filters">
+      <mat-form-field subscriptSizing="dynamic">
+        <mat-label>{{ 'labels.inputs.Office' | translate }}</mat-label>
+        <mat-select [value]="officeId" (selectionChange)="onOfficeChange($event.value)">
+          @for (office of offices; track office.id) {
+            <mat-option [value]="office.id">{{ office.name }}</mat-option>
+          }
+        </mat-select>
+      </mat-form-field>
+      <mat-form-field subscriptSizing="dynamic">
+        <mat-label>{{ 'labels.inputs.Loan Product' | translate }}</mat-label>
+        <mat-select [value]="productId" (selectionChange)="onProductChange($event.value)">
+          <mat-option [value]="allProducts">{{ 'portfolioDashboard.allProducts' | translate }}</mat-option>
+          @for (product of products; track product.id) {
+            <mat-option [value]="product.id">{{ product.name }}</mat-option>
+          }
+        </mat-select>
+      </mat-form-field>
+      <button mat-stroked-button type="button" color="primary" (click)="refresh()" [disabled]="loading">
+        <mat-icon aria-hidden="true">refresh</mat-icon>{{ 'portfolioDashboard.refresh' | translate }}
+      </button>
+    </div>
+  </header>
+
+  @if (loading) {
+    <div class="state" role="status">
+      <mat-spinner diameter="24"></mat-spinner>{{ 'portfolioDashboard.loading' | translate }}
+    </div>
+  }
+  @if (error) {
+    <div class="state error" role="alert">
+      <mat-icon aria-hidden="true">error_outline</mat-icon>
+      <span>{{ 'portfolioDashboard.error.' + error | translate }}</span>
+      <button mat-button type="button" color="primary" (click)="refresh()">
+        {{ 'labels.buttons.Retry' | translate }}
+      </button>
+    </div>
+  }
+
+  @if (data; as d) {
+    <div class="kpi-grid">
+      <mat-card class="kpi primary">
+        <mat-card-content>
+          <span class="kpi-label">{{ 'portfolioDashboard.aum' | translate }}</span>
+          <strong class="kpi-value" [title]="d.summary.aum | currency: currency : 'symbol-narrow' : '1.0-0'">{{
+            compact(d.summary.aum)
+          }}</strong>
+          <span class="kpi-sub">{{
+            'portfolioDashboard.activeLoans' | translate: { count: (d.summary.activeLoans | number) }
+          }}</span>
+        </mat-card-content>
+      </mat-card>
+      <mat-card class="kpi">
+        <mat-card-content>
+          <span class="kpi-label">{{ 'portfolioDashboard.totalOutstanding' | translate }}</span>
+          <strong
+            class="kpi-value"
+            [title]="d.summary.totalOutstanding | currency: currency : 'symbol-narrow' : '1.0-0'"
+            >{{ compact(d.summary.totalOutstanding) }}</strong
+          >
+          <span class="kpi-sub">{{ 'portfolioDashboard.totalOutstandingHint' | translate }}</span>
+        </mat-card-content>
+      </mat-card>
+      <mat-card class="kpi">
+        <mat-card-content>
+          <span class="kpi-label">{{ 'portfolioDashboard.disbursed' | translate }}</span>
+          <strong
+            class="kpi-value"
+            [title]="d.summary.disbursedAmount | currency: currency : 'symbol-narrow' : '1.0-0'"
+            >{{ compact(d.summary.disbursedAmount) }}</strong
+          >
+          <span class="kpi-sub">{{
+            loansKey(d.summary.disbursedLoans) | translate: { count: (d.summary.disbursedLoans | number) }
+          }}</span>
+        </mat-card-content>
+      </mat-card>
+      <mat-card class="kpi">
+        <mat-card-content>
+          <span class="kpi-label">{{ 'portfolioDashboard.disbursedMtd' | translate }}</span>
+          <strong
+            class="kpi-value"
+            [title]="d.summary.disbursedMtdAmount | currency: currency : 'symbol-narrow' : '1.0-0'"
+            >{{ compact(d.summary.disbursedMtdAmount) }}</strong
+          >
+          <span class="kpi-sub">{{
+            loansKey(d.summary.disbursedMtdLoans) | translate: { count: (d.summary.disbursedMtdLoans | number) }
+          }}</span>
+        </mat-card-content>
+      </mat-card>
+      <mat-card class="kpi warn">
+        <mat-card-content>
+          <span class="kpi-label">{{ 'portfolioDashboard.overdue' | translate }}</span>
+          <strong
+            class="kpi-value"
+            [title]="d.summary.overdueAmount | currency: currency : 'symbol-narrow' : '1.0-0'"
+            >{{ compact(d.summary.overdueAmount) }}</strong
+          >
+          <span class="kpi-sub">{{
+            'portfolioDashboard.overdueLoans' | translate: { count: (d.summary.overdueLoans | number) }
+          }}</span>
+        </mat-card-content>
+      </mat-card>
+      <mat-card class="kpi danger">
+        <mat-card-content>
+          <span class="kpi-label">{{ 'portfolioDashboard.par30' | translate }}</span>
+          <strong class="kpi-value">{{ pct(d.summary.par30, d.summary.aum) | number: '1.2-2' }}%</strong>
+          <span class="kpi-sub">{{ compact(d.summary.par30) }}</span>
+        </mat-card-content>
+      </mat-card>
+      <mat-card class="kpi danger">
+        <mat-card-content>
+          <span class="kpi-label">{{ 'portfolioDashboard.npa' | translate }}</span>
+          <strong class="kpi-value">{{ pct(d.summary.par90, d.summary.aum) | number: '1.2-2' }}%</strong>
+          <span class="kpi-sub">{{
+            loansKey(d.summary.npaLoans) | translate: { count: (d.summary.npaLoans | number) }
+          }}</span>
+        </mat-card-content>
+      </mat-card>
+      <mat-card class="kpi">
+        <mat-card-content>
+          <span class="kpi-label">{{ 'portfolioDashboard.writtenOff' | translate }}</span>
+          <strong
+            class="kpi-value"
+            [title]="d.summary.writtenOffAmount | currency: currency : 'symbol-narrow' : '1.0-0'"
+            >{{ compact(d.summary.writtenOffAmount) }}</strong
+          >
+          <span class="kpi-sub">{{
+            loansKey(d.summary.writtenOffLoans) | translate: { count: (d.summary.writtenOffLoans | number) }
+          }}</span>
+        </mat-card-content>
+      </mat-card>
+    </div>
+
+    <div class="panels">
+      <mat-card class="panel">
+        <mat-card-content>
+          <h2>{{ 'portfolioDashboard.dpdBuckets' | translate }}</h2>
+          <p class="muted">{{ 'portfolioDashboard.dpdBucketsHint' | translate }}</p>
+          <table class="bucket-table">
+            <thead>
+              <tr>
+                <th scope="col">{{ 'portfolioDashboard.bucket' | translate }}</th>
+                <th scope="col" class="num">{{ 'portfolioDashboard.loans' | translate }}</th>
+                <th scope="col" class="num">{{ 'portfolioDashboard.principalOutstanding' | translate }}</th>
+                <th scope="col" class="num">{{ 'portfolioDashboard.shareOfAum' | translate }}</th>
+                <th scope="col" class="num">{{ 'portfolioDashboard.overdue' | translate }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (bucket of d.buckets; track bucket.bucket; let i = $index) {
+                @let share = pct(bucket.principalOutstanding, d.summary.aum);
+                <tr>
+                  <th scope="row">
+                    <span class="dot" [class]="'dot b' + i"></span>
+                    {{
+                      bucket.minDpd === 0
+                        ? ('portfolioDashboard.current' | translate)
+                        : ('portfolioDashboard.dpdRange' | translate: { range: bucket.bucket })
+                    }}
+                  </th>
+                  <td class="num">
+                    {{ bucket.loans | number }}
+                    <small>{{ pct(bucket.loans, bucketLoanTotal) | number: '1.1-1' }}%</small>
+                  </td>
+                  <td
+                    class="num"
+                    [title]="bucket.principalOutstanding | currency: currency : 'symbol-narrow' : '1.0-0'"
+                  >
+                    {{ compact(bucket.principalOutstanding) }}
+                  </td>
+                  <td class="num share">
+                    <span class="bar"><span [class]="'fill b' + i" [style.width.%]="share"></span></span>
+                    {{ share | number: '1.1-1' }}%
+                  </td>
+                  <td class="num">{{ compact(bucket.overdueAmount) }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </mat-card-content>
+      </mat-card>
+
+      <mat-card class="panel">
+        <mat-card-content>
+          <h2>{{ 'portfolioDashboard.risk' | translate }}</h2>
+          <p class="muted">{{ 'portfolioDashboard.riskHint' | translate }}</p>
+          @for (row of parRows; track row.key) {
+            <div class="par-row">
+              <div class="par-head">
+                <span>{{ row.key | translate }}</span>
+                <strong>{{ row.percent | number: '1.2-2' }}%</strong>
+              </div>
+              <span class="bar"><span class="fill risk" [style.width.%]="row.percent"></span></span>
+              <small>{{ compact(row.amount) }}</small>
+            </div>
+          }
+        </mat-card-content>
+      </mat-card>
+    </div>
+  }
+
+  <mat-card class="panel trend" [hidden]="!data">
+    <mat-card-content>
+      <h2>{{ 'portfolioDashboard.monthlyDisbursement' | translate }}</h2>
+      <div class="chart-box"><canvas #trendCanvas></canvas></div>
+    </mat-card-content>
+  </mat-card>
+</section>

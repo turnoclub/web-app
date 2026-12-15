@@ -1,0 +1,239 @@
+/**
+ * Copyright since 2025 Mifos Initiative
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at http://mozilla.org/MPL/2.0/.
+ */
+
+/* stylelint-disable unit-allowed-list -- Fractional grid tracks size the KPI and panel layout. */
+:host {
+  display: block;
+  min-width: 0;
+
+  --portfolio-surface: var(--ds-surface, var(--mat-card-elevated-container-color, #fff));
+  --portfolio-ink: var(--ds-text-1, var(--mat-app-text-color, #252b33));
+  --portfolio-primary: var(--brand-primary-500, #1074b9);
+  --portfolio-border: color-mix(in srgb, var(--portfolio-ink) 12%, transparent);
+  --portfolio-muted: color-mix(in srgb, var(--portfolio-ink) 70%, var(--portfolio-surface));
+  --portfolio-warn: #f57c00;
+  --portfolio-danger: #d32f2f;
+}
+
+.portfolio {
+  padding: 24px 0;
+  color: var(--portfolio-ink);
+}
+
+.portfolio-header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: flex-end;
+  justify-content: space-between;
+  margin-bottom: 24px;
+
+  h1 {
+    font-size: 2rem;
+    font-weight: 500;
+    margin: 0 0 8px;
+  }
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: center;
+
+  mat-form-field {
+    width: 224px;
+  }
+}
+
+.muted,
+small,
+.kpi-label,
+.kpi-sub {
+  color: var(--portfolio-muted);
+  font-size: 0.875rem;
+}
+
+p {
+  margin: 0 0 16px;
+}
+
+.state {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 16px;
+
+  &.error {
+    color: var(--portfolio-danger);
+  }
+}
+
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(224px, 1fr));
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.kpi mat-card-content {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-left: 4px solid var(--portfolio-border);
+  padding-left: 16px;
+}
+
+.kpi.primary mat-card-content {
+  border-left-color: var(--portfolio-primary);
+}
+
+.kpi.warn mat-card-content {
+  border-left-color: var(--portfolio-warn);
+}
+
+.kpi.danger mat-card-content {
+  border-left-color: var(--portfolio-danger);
+}
+
+.kpi-value {
+  font-size: 1.75rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.panels {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 16px;
+  margin-bottom: 24px;
+
+  @media (width <= 1024px) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+h2 {
+  font-size: 1.125rem;
+  font-weight: 500;
+  margin: 0 0 8px;
+}
+
+.bucket-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+
+  th,
+  td {
+    padding: 8px;
+    border-bottom: 1px solid var(--portfolio-border);
+    text-align: left;
+    white-space: nowrap;
+  }
+
+  thead th {
+    color: var(--portfolio-muted);
+    font-size: 0.75rem;
+    font-weight: 500;
+    text-transform: uppercase;
+  }
+
+  tbody th {
+    font-weight: 500;
+  }
+
+  .num {
+    text-align: right;
+  }
+
+  small {
+    display: block;
+  }
+
+  .share {
+    min-width: 160px;
+
+    .bar {
+      display: inline-block;
+      width: 96px;
+      margin-right: 8px;
+      vertical-align: middle;
+    }
+  }
+}
+
+.bar {
+  display: block;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--portfolio-border);
+  overflow: hidden;
+
+  .fill {
+    display: block;
+    height: 100%;
+    max-width: 100%;
+    border-radius: 4px;
+  }
+}
+
+.dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 8px;
+}
+
+/* DPD buckets run from current (green) to 180+ (dark red). */
+.b0 {
+  background: #2e7d32;
+}
+
+.b1 {
+  background: #9e9d24;
+}
+
+.b2 {
+  background: #f9a825;
+}
+
+.b3 {
+  background: #f57c00;
+}
+
+.b4 {
+  background: #e64a19;
+}
+
+.b5 {
+  background: #b71c1c;
+}
+
+.risk {
+  background: var(--portfolio-danger);
+}
+
+.par-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.par-head {
+  display: flex;
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-box {
+  position: relative;
+  height: 320px;
+}
