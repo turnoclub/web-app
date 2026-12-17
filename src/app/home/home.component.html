@@ -54,12 +54,7 @@
       </mat-autocomplete>
     </mat-card-content>
 
-    <img
-      mat-card-image
-      [src]="'assets/images/' + tenant + '_home.png'"
-      (error)="onImageMissing($event)"
-      alt="Mifos X"
-    />
+    <img mat-card-image [src]="homeLogo" (error)="onImageMissing($event)" [alt]="'turnoBranding.company' | translate" />
   </mat-card>
 </div>
 

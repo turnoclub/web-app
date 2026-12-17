@@ -40,3 +40,10 @@ a {
   text-decoration: none;
   color: black;
 }
+
+// The Finzo logo is wide, so it sits inside the card with some air instead of touching its edges.
+[mat-card-image] {
+  box-sizing: border-box;
+  padding: 1.5rem 1.5rem 2rem;
+  object-fit: contain;
+}

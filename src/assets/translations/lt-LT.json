@@ -12824,9 +12824,8 @@
     "loanCountOne": "{{count}} loan"
   },
   "turnoBranding": {
-    "title": "Turno",
-    "tagline": "Moving India to EV",
-    "description": "Loan management for Turno's electric vehicle financing.",
+    "company": "Finzo EV Solutions Private Limited",
+    "description": "Loan management for commercial EV financing.",
     "poweredBy": "Built on Mifos® X and Apache Fineract®"
   }
 }

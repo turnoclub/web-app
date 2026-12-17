@@ -105,13 +105,19 @@
 }
 
 // ===== Hero Panel (Left Side) =====
+// Dark steel panel after turnoev.com: the hero image under a dark gradient, a faint blueprint grid,
+// a light-weight statement and a bracketed mono label.
 .hero-panel {
   flex: 0 0 70%;
   position: relative;
-  background: linear-gradient(135deg, #ee2737 0%, #a3121f 100%);
   overflow: hidden;
+  background-color: #1f1d1e;
+  background-image:
+    linear-gradient(180deg, rgb(31 29 30 / 50%) 0%, rgb(31 29 30 / 90%) 100%),
+    url('../../assets/images/login-hero.webp');
+  background-size: cover;
+  background-position: center;
 
-  // Overlay removed for clean image view
   .hero-overlay {
     position: absolute;
     /* stylelint-disable declaration-block-no-redundant-longhand-properties -- Safari compatibility */
@@ -120,7 +126,14 @@
     bottom: 0;
     left: 0;
     /* stylelint-enable declaration-block-no-redundant-longhand-properties */
-    background: transparent;
+    background-image:
+      radial-gradient(circle at 0% 100%, rgb(226 59 71 / 30%), transparent 55%),
+      linear-gradient(to right, rgb(255 255 255 / 6%) 1px, transparent 1px),
+      linear-gradient(to bottom, rgb(255 255 255 / 6%) 1px, transparent 1px);
+    background-size:
+      auto,
+      64px 64px,
+      64px 64px;
     z-index: 1;
   }
 
@@ -130,184 +143,49 @@
     height: 100%;
     display: flex;
     flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    padding: 4rem;
+    justify-content: space-between;
+    padding: 3rem 4rem;
+  }
+
+  .hero-label {
+    margin: 0;
+    font-family: 'Roboto Mono', ui-monospace, monospace;
+    font-size: 0.8125rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: rgb(255 255 255 / 85%);
+
+    &::before {
+      content: '[ ';
+    }
+
+    &::after {
+      content: ' ]';
+    }
   }
 
   .hero-text {
-    max-width: 550px;
-    color: #fff;
+    max-width: 640px;
     animation: fade-in-up 0.8s ease-out;
-    flex: 0 1 auto;
-    // Minimal backdrop - more image visibility
-    background: rgb(0 0 0 / 35%);
-    border-radius: 20px;
-    padding: 2rem;
-    border: 1px solid rgb(255 255 255 / 15%);
-    box-shadow: 0 4px 24px rgb(0 0 0 / 20%);
-  }
 
-  // Footer in hero panel
-  mifosx-footer {
-    width: 100%;
-    margin-top: auto;
-    padding-top: 2rem;
-
-    ::ng-deep .footer-compact {
-      color: rgb(255 255 255 / 90%);
-      align-items: center;
-      text-align: center;
-
-      .footer-info {
-        justify-content: center;
-
-        .info-label {
-          color: rgb(255 255 255 / 80%);
-          font-weight: 500;
-        }
-
-        .info-value {
-          color: rgb(255 255 255 / 95%);
-          font-weight: 400;
-        }
-
-        .info-separator {
-          color: rgb(255 255 255 / 50%);
-        }
-      }
-
-      .footer-copyright {
-        color: rgb(255 255 255 / 75%);
-        font-size: 0.875rem;
-        text-align: center;
-      }
+    &::before {
+      content: '';
+      display: block;
+      width: 48px;
+      height: 4px;
+      margin-bottom: 1.5rem;
+      background: #e23b47;
     }
   }
 
-  .hero-title {
-    font-size: 3.5rem;
-    font-weight: 700;
-    margin: 0 0 1.5rem;
-    line-height: 1.2;
-    letter-spacing: -0.02em;
-    color: #fff;
-    text-shadow:
-      0 2px 4px rgb(0 0 0 / 30%),
-      0 4px 12px rgb(0 0 0 / 15%);
-  }
-
-  .hero-subtitle {
-    font-size: 1.25rem;
-    line-height: 1.6;
-    margin: 0 0 2rem;
-    font-weight: 400;
-    color: rgb(255 255 255 / 95%);
-    text-shadow: 0 1px 3px rgb(0 0 0 / 40%);
-  }
-
-  .hero-highlight {
-    font-weight: 600;
-    color: #ffd9dc;
-    text-shadow: 0 1px 2px rgb(0 0 0 / 30%);
-  }
-
-  .hero-features {
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-    margin-bottom: 1.5rem;
-  }
-
-  .feature-item {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    padding: 0.5rem 0;
-    background: transparent;
-    border-radius: 8px;
-    transition: all 0.3s ease;
-
-    &:hover {
-      transform: translateX(4px);
-    }
-  }
-
-  .feature-icon {
-    font-size: 1.25rem;
-    color: #ffd9dc;
-    filter: drop-shadow(0 1px 2px rgb(0 0 0 / 30%));
-  }
-
-  .feature-text {
-    font-size: 0.95rem;
-    font-weight: 500;
-    color: rgb(255 255 255 / 95%);
-    text-shadow: 0 1px 2px rgb(0 0 0 / 30%);
-  }
-
-  .hero-links {
-    display: flex;
-    gap: 1rem;
-    flex-wrap: wrap;
-    margin-top: 0.5rem;
-  }
-
-  .hero-link {
-    color: #fff;
-    text-decoration: none;
-    font-weight: 500;
-    display: inline-flex;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0.75rem 1.5rem;
-    border: 1px solid rgb(255 255 255 / 30%);
-    border-radius: 24px;
-    background: rgb(255 255 255 / 10%);
-    /* stylelint-disable-next-line property-no-vendor-prefix -- Safari compatibility */
-    -webkit-backdrop-filter: blur(4px);
-    backdrop-filter: blur(4px);
-    transition: all 0.3s ease;
-    text-shadow: 0 1px 2px rgb(0 0 0 / 20%);
-    box-shadow: 0 2px 8px rgb(0 0 0 / 10%);
-
-    &:hover {
-      background: rgb(255 255 255 / 20%);
-      border-color: rgb(255 255 255 / 50%);
-      transform: translateY(-2px);
-      box-shadow: 0 4px 16px rgb(0 0 0 / 15%);
-    }
-
-    fa-icon {
-      opacity: 0.85;
-    }
-  }
-
-  // ===== Production Mode Styles =====
-  &.production-mode {
-    .hero-content {
-      justify-content: flex-end;
-      padding-bottom: 3rem;
-    }
-  }
-
-  .hero-branding-bottom {
-    animation: fade-in-up 0.8s ease-out;
-  }
-
-  .hero-title-minimal {
-    font-size: 2.5rem;
-    font-weight: 700;
-    color: #fff;
-    text-shadow:
-      0 2px 8px rgb(0 0 0 / 40%),
-      0 4px 16px rgb(0 0 0 / 20%);
-    letter-spacing: -0.01em;
+  .hero-description {
     margin: 0;
-    padding: 1.5rem 2rem;
-    background: rgb(0 0 0 / 30%);
-    border-radius: 16px;
-    border: 1px solid rgb(255 255 255 / 15%);
+    max-width: 560px;
+    font-size: clamp(1.5rem, 2.4vw, 2.25rem);
+    font-weight: 300;
+    line-height: 1.25;
+    letter-spacing: -0.02em;
+    color: #f2f2f2;
   }
 }
 

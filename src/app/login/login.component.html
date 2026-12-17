@@ -8,32 +8,13 @@
 <!-- Modern Material Design 3 Login Layout -->
 <div class="login-wrapper">
   <!-- Left Panel - Hero Section (Hidden on tablet and mobile) -->
-  <div class="hero-panel hide-lt-lg" [class.production-mode]="productionMode">
+  <div class="hero-panel hide-lt-lg">
     <div class="hero-overlay"></div>
     <div class="hero-content">
-      <!-- Default Mode: Full content -->
-      @if (!productionMode) {
-        <div class="hero-text">
-          <h1 class="hero-title">{{ 'turnoBranding.title' | translate }}</h1>
-          <p class="hero-subtitle">
-            <span class="hero-highlight">{{ 'turnoBranding.tagline' | translate }}</span
-            >.
-            {{ 'turnoBranding.description' | translate }}
-          </p>
-          <div class="hero-features">
-            <div class="feature-item">
-              <fa-icon icon="shield-alt" class="feature-icon"></fa-icon>
-              <span class="feature-text">{{ 'labels.heading.Secure & Reliable' | translate }}</span>
-            </div>
-          </div>
-        </div>
-      }
-      <!-- Production Mode: Minimal branding at bottom -->
-      @if (productionMode) {
-        <div class="hero-branding-bottom">
-          <h1 class="hero-title-minimal">{{ 'turnoBranding.title' | translate }}</h1>
-        </div>
-      }
+      <p class="hero-label">{{ 'turnoBranding.company' | translate }}</p>
+      <div class="hero-text">
+        <p class="hero-description">{{ 'turnoBranding.description' | translate }}</p>
+      </div>
     </div>
   </div>
 
@@ -66,12 +47,17 @@
         <!-- Logo Section -->
         <div class="logo-section">
           @if (!themeDarkEnabled) {
-            <img [src]="logoPath" (error)="onLogoError()" alt="{{ 'APP_NAME' | translate }} Logo" class="logo-image" />
+            <img
+              [src]="logoPath"
+              (error)="onLogoError()"
+              alt="{{ 'turnoBranding.company' | translate }}"
+              class="logo-image"
+            />
           } @else {
             <img
               [src]="logoPathDark"
               (error)="onLogoErrorDark()"
-              alt="{{ 'APP_NAME' | translate }} Logo"
+              alt="{{ 'turnoBranding.company' | translate }}"
               class="logo-image"
             />
           }

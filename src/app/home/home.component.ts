@@ -290,12 +290,20 @@ export class HomeComponent implements OnInit, AfterViewInit {
     return this.settingsService.tenantIdentifier;
   }
 
+  /** Logo shown on the home card when the tenant has no `<tenant>_home.png` of its own. */
+  readonly defaultHomeLogo = 'assets/images/finzo-logo.png';
+
+  /** Home card logo: the default tenant, and any tenant without its own image, show the Finzo logo. */
+  get homeLogo(): string {
+    return !this.tenant || this.tenant === 'default' ? this.defaultHomeLogo : `assets/images/${this.tenant}_home.png`;
+  }
+
   onImageMissing(event: Event): void {
     const target = event.currentTarget;
     if (!(target instanceof HTMLImageElement)) {
       return;
     }
     target.onerror = null;
-    target.src = `assets/images/default_home.png`;
+    target.src = this.defaultHomeLogo;
   }
 }
