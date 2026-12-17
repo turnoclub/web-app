@@ -723,7 +723,7 @@
       "reason": "Səbəb"
     }
   },
-  "APP_NAME": "Mifos® X veb tətbiqi",
+  "APP_NAME": "Turno",
   "Logged in as": "Daxil olan istifadəçi",
   "Remember me": "Məni xatırla",
   "error.resource.notImplemented.type": "Reallaşdırılmamış funksiya xətası",
@@ -12810,5 +12810,11 @@
     "monthlyDisbursement": "Disbursement, last 12 months",
     "disbursedAmount": "Amount disbursed",
     "loanCountOne": "{{count}} loan"
+  },
+  "turnoBranding": {
+    "title": "Turno",
+    "tagline": "Moving India to EV",
+    "description": "Loan management for Turno's electric vehicle financing.",
+    "poweredBy": "Built on Mifos® X and Apache Fineract®"
   }
 }

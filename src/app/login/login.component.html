@@ -14,47 +14,24 @@
       <!-- Default Mode: Full content -->
       @if (!productionMode) {
         <div class="hero-text">
-          <h1 class="hero-title">{{ 'APP_NAME' | translate }}</h1>
+          <h1 class="hero-title">{{ 'turnoBranding.title' | translate }}</h1>
           <p class="hero-subtitle">
-            {{ 'labels.text.A' | translate }}
-            <span class="hero-highlight">{{ 'labels.text.global community' | translate }}</span>
-            {{ 'labels.text.elimination of poverty' | translate }}
+            <span class="hero-highlight">{{ 'turnoBranding.tagline' | translate }}</span
+            >.
+            {{ 'turnoBranding.description' | translate }}
           </p>
           <div class="hero-features">
             <div class="feature-item">
               <fa-icon icon="shield-alt" class="feature-icon"></fa-icon>
               <span class="feature-text">{{ 'labels.heading.Secure & Reliable' | translate }}</span>
             </div>
-            <div class="feature-item">
-              <fa-icon icon="users" class="feature-icon"></fa-icon>
-              <span class="feature-text">{{ 'labels.heading.Community Driven' | translate }}</span>
-            </div>
-            <div class="feature-item">
-              <fa-icon icon="globe" class="feature-icon"></fa-icon>
-              <span class="feature-text">{{ 'labels.heading.Global Impact' | translate }}</span>
-            </div>
-          </div>
-          <div class="hero-links">
-            <a [href]="'mifosHome' | documentationLink" target="_blank" rel="noopener noreferrer" class="hero-link">
-              {{ 'labels.text.Mifos Initiative' | translate }}
-              <fa-icon icon="external-link-alt" size="sm"></fa-icon>
-            </a>
-            <a
-              [href]="'mifosVolunteer' | documentationLink"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="hero-link"
-            >
-              {{ 'labels.text.Get involved' | translate }}
-              <fa-icon icon="external-link-alt" size="sm"></fa-icon>
-            </a>
           </div>
         </div>
       }
       <!-- Production Mode: Minimal branding at bottom -->
       @if (productionMode) {
         <div class="hero-branding-bottom">
-          <h1 class="hero-title-minimal">{{ 'APP_NAME' | translate }}</h1>
+          <h1 class="hero-title-minimal">{{ 'turnoBranding.title' | translate }}</h1>
         </div>
       }
     </div>
@@ -131,12 +108,7 @@
         @if (!productionMode) {
           <div class="resources-section">
             <div class="resources-branding">
-              <span class="branding-text"
-                >{{ 'labels.text.Powered by' | translate }}
-                <a href="https://mifos.org" target="_blank" rel="noopener noreferrer">{{
-                  'labels.text.Mifos Initiative' | translate
-                }}</a></span
-              >
+              <span class="branding-text">{{ 'turnoBranding.poweredBy' | translate }}</span>
             </div>
             <div class="resources-links">
               <button mat-button [matMenuTriggerFor]="resourcesMenu" class="resource-button">

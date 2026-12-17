@@ -926,7 +926,7 @@
       "reason": "Motivo"
     }
   },
-  "APP_NAME": "Mifos® X WebApp",
+  "APP_NAME": "Turno",
   "Logged in as": "Conectado como",
   "Remember me": "Recordar me",
   "errors": {
@@ -12670,5 +12670,11 @@
     "monthlyDisbursement": "Disbursement, last 12 months",
     "disbursedAmount": "Amount disbursed",
     "loanCountOne": "{{count}} loan"
+  },
+  "turnoBranding": {
+    "title": "Turno",
+    "tagline": "Moving India to EV",
+    "description": "Loan management for Turno's electric vehicle financing.",
+    "poweredBy": "Built on Mifos® X and Apache Fineract®"
   }
 }

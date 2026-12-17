@@ -72,6 +72,30 @@
 
 // ===== Main Wrapper =====
 .login-wrapper {
+  /* Turno brand red (#EE2737 in the logo), scoped to the login page. #e0212f on white is 4.7:1 (WCAG AA). */
+  --brand-primary-100: #f58a92;
+  --brand-primary-500: #e0212f;
+  --brand-primary-700: #a3121f;
+  --md-sys-color-primary: #e0212f;
+
+  /* The Material Web buttons set their colours on the element itself, inside child components. */
+  ::ng-deep md-filled-button {
+    --md-filled-button-container-color: #e0212f;
+  }
+
+  ::ng-deep md-outlined-button {
+    --md-outlined-button-outline-color: #e0212f;
+    --md-outlined-button-label-text-color: #e0212f;
+  }
+
+  ::ng-deep md-text-button {
+    --md-text-button-label-text-color: #e0212f;
+  }
+
+  ::ng-deep .mat-mdc-form-field.mat-focused .mat-mdc-floating-label {
+    color: #e0212f;
+  }
+
   display: flex;
   min-height: 100vh;
   height: 100%;
@@ -84,8 +108,7 @@
 .hero-panel {
   flex: 0 0 70%;
   position: relative;
-  background: url('../../assets/images/cover_image_resized.webp') no-repeat center center;
-  background-size: cover;
+  background: linear-gradient(135deg, #ee2737 0%, #a3121f 100%);
   overflow: hidden;
 
   // Overlay removed for clean image view
@@ -185,7 +208,7 @@
 
   .hero-highlight {
     font-weight: 600;
-    color: #b4d575;
+    color: #ffd9dc;
     text-shadow: 0 1px 2px rgb(0 0 0 / 30%);
   }
 
@@ -212,7 +235,7 @@
 
   .feature-icon {
     font-size: 1.25rem;
-    color: #b4d575;
+    color: #ffd9dc;
     filter: drop-shadow(0 1px 2px rgb(0 0 0 / 30%));
   }
 
@@ -876,5 +899,30 @@
   /* stylelint-disable-next-line media-feature-range-notation -- Safari compatibility */
   @media (max-width: 1024px) {
     display: none !important;
+  }
+}
+
+// Dark theme: a lighter red keeps links and labels readable on the dark surface (#f79ba3 on #424242 is 4.9:1).
+:host-context(.dark-theme) .login-wrapper,
+:host-context([data-theme='dark']) .login-wrapper {
+  --brand-primary-500: #f79ba3;
+  --md-sys-color-primary: #f79ba3;
+
+  ::ng-deep md-filled-button {
+    --md-filled-button-container-color: #f79ba3;
+    --md-filled-button-label-text-color: #4a0a10;
+  }
+
+  ::ng-deep md-outlined-button {
+    --md-outlined-button-outline-color: #f79ba3;
+    --md-outlined-button-label-text-color: #f79ba3;
+  }
+
+  ::ng-deep md-text-button {
+    --md-text-button-label-text-color: #f79ba3;
+  }
+
+  ::ng-deep .mat-mdc-form-field.mat-focused .mat-mdc-floating-label {
+    color: #f79ba3;
   }
 }
