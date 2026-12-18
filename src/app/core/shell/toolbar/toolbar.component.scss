@@ -177,3 +177,10 @@
   }
   /* stylelint-enable selector-class-pattern */
 }
+
+// Navigation theme: dark steel bar with a red base line, after the login page.
+#mifosx-toolbar.mat-toolbar {
+  background-color: #1f1d1e;
+  color: #fff;
+  border-bottom: 2px solid #e23b47;
+}

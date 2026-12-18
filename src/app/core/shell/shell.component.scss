@@ -102,3 +102,77 @@ mifosx-content {
     width: $bar;
   }
 }
+
+// ===== Navigation theme =====
+// Dark steel sidebar and toolbar with the Finzo red as the accent, after the login page.
+#mifosx-shell-container mat-sidenav.sidebar-panel {
+  --mdc-list-list-item-label-text-color: rgb(255 255 255 / 75%);
+  --mdc-list-list-item-leading-icon-color: rgb(255 255 255 / 75%);
+  --mdc-list-list-item-hover-label-text-color: #fff;
+  --mdc-list-list-item-hover-leading-icon-color: #fff;
+  --mdc-list-list-item-focus-label-text-color: #fff;
+
+  background-color: #1f1d1e;
+  color: #f2f2f2;
+  border-right: 0;
+
+  ::ng-deep {
+    .text-muted {
+      color: rgb(255 255 255 / 55%);
+    }
+
+    .mat-divider {
+      border-top-color: rgb(255 255 255 / 12%);
+    }
+
+    .app-logo-text {
+      color: #fff;
+    }
+
+    .app-user-name,
+    .app-user-controls button {
+      color: #f2f2f2;
+    }
+
+    .app-user-photo {
+      border-color: rgb(255 255 255 / 24%);
+    }
+
+    .nav-item-sep span {
+      font-family: 'Roboto Mono', ui-monospace, monospace;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+
+    .icon-menu-item button {
+      background-color: rgb(255 255 255 / 8%);
+      color: #f2f2f2;
+    }
+
+    .mat-mdc-list-item {
+      a,
+      .mat-icon {
+        color: rgb(255 255 255 / 75%);
+      }
+
+      &:hover {
+        background-color: rgb(255 255 255 / 8%);
+
+        a,
+        .mat-icon {
+          color: #fff;
+        }
+      }
+
+      &.active-menu {
+        background-color: rgb(226 59 71 / 16%);
+        box-shadow: inset 4px 0 0 #e23b47;
+
+        a,
+        .mat-icon {
+          color: #fff;
+        }
+      }
+    }
+  }
+}
