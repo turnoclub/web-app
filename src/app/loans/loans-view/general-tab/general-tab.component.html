@@ -120,6 +120,12 @@
               </span>
             </div>
           </div>
+          @if (loanDetails.subStatus?.value && loanDetails.subStatus?.id) {
+            <div class="fact">
+              <div class="fact-label">{{ 'labels.inputs.Sub Status' | translate }}</div>
+              <div class="fact-value">{{ loanDetails.subStatus.value }}</div>
+            </div>
+          }
           @if (loanDetails.timeline.actualDisbursementDate) {
             <div class="fact">
               <div class="fact-label">{{ 'labels.inputs.Disbursement Date' | translate }}</div>
@@ -206,6 +212,12 @@
               </span>
             </div>
           </div>
+          @if (loanDetails.subStatus?.value && loanDetails.subStatus?.id) {
+            <div class="fact">
+              <div class="fact-label">{{ 'labels.inputs.Sub Status' | translate }}</div>
+              <div class="fact-value">{{ loanDetails.subStatus.value }}</div>
+            </div>
+          }
           @if (loanDetails.timeline.actualDisbursementDate) {
             <div class="fact">
               <div class="fact-label">{{ 'labels.inputs.Disbursement Date' | translate }}</div>
